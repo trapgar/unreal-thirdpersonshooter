@@ -7,9 +7,9 @@ Python utilities for driving the editor for this project.
 (project, engine, and each enabled plugin). So anything here is importable from
 the editor console with no configuration.
 
-A file named `init_unreal.py` in this folder would additionally be **executed
-automatically** at editor startup. That is the usual hook for registering menu
-entries, toolbar buttons, or asset actions. There is none here yet.
+`init_unreal.py` is additionally **executed automatically** at editor startup.
+That is the usual hook for registering menu entries, toolbar buttons, asset
+actions, or — as here — asset validators.
 
 These scripts run **inside the editor's embedded interpreter** (UE 5.8 ships
 CPython 3.11.8). They cannot be run from a normal shell — see below.
@@ -45,6 +45,52 @@ Importable as a module too, since this folder is on `sys.path`:
 from import_asset import import_asset
 paths = import_asset("E:/raw/CoinPing_01.wav", "/Game/Audio/Sounds/Impacts")
 ```
+
+### `audit_input_mappable_names.py`
+
+Reports any `PlayerMappableKeySettings > Name` shared by more than one
+`UInputAction`. Takes no arguments beyond an optional `--quiet`, and exits 1 when
+it finds a collision, so it works as a CI gate:
+
+```
+UnrealEditor-Cmd.exe <project>.uproject -run=pythonscript \
+    -script="Content/Python/audit_input_mappable_names.py" \
+    -unattended -nosplash -nullrhi
+```
+
+Enhanced Input keys the player's rebinding profile on that name, and
+`RebuildControlMappings` writes every key in a profile row back onto every mapping
+in it. The row filter only separates gamepad / touch / gesture keys, so two actions
+sharing a name get each other's keyboard and mouse keys.
+
+This was inert until UE 5.8 flipped
+`UEnhancedInputDeveloperSettings::bEnableUserSettings` from `false` to `true`. The
+upgrade turned three latent collisions in this project live at once — `IA_Interact`
+was sharing `Interact` with both quick-slot cycle actions, so pressing <kbd>E</kbd>
+cycled the quickbar instead of interacting. The engine's own
+`UPlayerMappableKeySettings::IsDataValid` only checks that the name is not
+`NAME_None`; it does not look for duplicates.
+
+Several mappings of the *same* action may share a name — that is how one action
+carries a keyboard key plus a gamepad key. Only a name claimed by two different
+actions is reported.
+
+### `init_unreal.py`
+
+Registers `InputMappableNameValidator` with the `EditorValidatorSubsystem`, which
+applies the same duplicate-name rule to one `UInputAction` at a time. It runs
+wherever the Data Validation plugin runs: on save (Project Settings > Editor >
+Data Validation > **Validate on Save**), on right-click > Asset Actions >
+**Validate Assets**, and in the `DataValidation` commandlet.
+
+The validator is the automatic guard; `audit_input_mappable_names.py` is the
+whole-project sweep, since a duplicate is a property of a *pair* of assets and
+the one you are saving may be the innocent half.
+
+To add another validator, subclass `unreal.EditorValidatorBase`, override
+`k2_can_validate_asset` and `k2_validate_loaded_asset`, and add the class to the
+tuple in `register_validators()`. Keep the instance referenced — the subsystem
+stores a raw pointer, hence the module-level `_VALIDATORS` list.
 
 ## Why these files are not Git LFS
 
