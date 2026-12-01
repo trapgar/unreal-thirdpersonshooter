@@ -45,6 +45,7 @@ This will prevent Code from searching the entire Unreal Engine source, which is 
 - Need to go back and rename a bunch of classes from ModularX to something more descriptive
 - Game names?
     - ASTRUM - Latin for Star
+- JetBrains Mono, Barlow Semi Condensed
 
 ## Question and Answer
 - What is the difference between a `GameplayCue`, and a `GameplayEvent` in terms of GameplayTags?
