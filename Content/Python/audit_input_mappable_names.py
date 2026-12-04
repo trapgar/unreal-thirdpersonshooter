@@ -77,6 +77,57 @@ def _settings_of(obj):
         return None
 
 
+def _unwrap_mapping_data(data):
+    """Return the mapping array inside an FInputMappingContextMappingData."""
+    if data is None:
+        return []
+    try:
+        return list(data.get_editor_property("mappings") or [])
+    except Exception:
+        pass
+    try:
+        return list(data)
+    except TypeError:
+        return []
+
+
+def _mappings_of(context):
+    """Return every key mapping an input mapping context defines.
+
+    UE 5.8 moved these out of the flat `Mappings` array into `DefaultKeyMappings`,
+    a struct wrapping the array, plus `MappingProfileOverrides` keyed by key-profile
+    id (what `GetMappingsForProfile` reads). `Mappings` still exists but comes back
+    empty, so asking for the old name alone silently audits nothing. Both shapes are
+    handled so this keeps working across engine versions.
+    """
+    collected = []
+
+    try:
+        collected.extend(_unwrap_mapping_data(context.get_editor_property("default_key_mappings")))
+    except Exception:
+        pass
+
+    try:
+        overrides = context.get_editor_property("mapping_profile_overrides")
+    except Exception:
+        overrides = None
+    if overrides:
+        try:
+            profiles = list(overrides.values())
+        except AttributeError:
+            profiles = list(overrides)
+        for profile in profiles:
+            collected.extend(_unwrap_mapping_data(profile))
+
+    if not collected:
+        try:
+            collected = list(context.get_editor_property("mappings") or [])
+        except Exception:
+            collected = []
+
+    return collected
+
+
 def _mapping_name(settings):
     """Return the mapping name held by `settings`, or None if unset."""
     if settings is None:
@@ -137,7 +188,7 @@ def collect_bindings():
 
     # Mapping contexts are what actually get registered into the key profile.
     for context in _iter_assets("InputMappingContext"):
-        mappings = context.get_editor_property("mappings") or []
+        mappings = _mappings_of(context)
         for index, mapping in enumerate(mappings):
             action, settings = _effective_settings(mapping)
             record(
