@@ -2,7 +2,6 @@ Binaries
 DerivedDataCache
 Intermediate
 Saved/*
-!Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
@@ -19,3 +18,6 @@ Saved/*
 *.xcworkspace
 __pycache__
 *.pyc
+
+# Blender's automatic save backups (scene.blend1, .blend2, ...)
+*.blend[0-9]*
