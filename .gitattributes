@@ -4,3 +4,7 @@ Content/** filter=lfs diff=lfs merge=lfs -text
 # inherited from the blanket rule above so they keep readable diffs and normal
 # three-way merges.
 Content/Python/** !filter !diff !merge text
+
+# DCC source files (Blender scenes, FBX exports) are binary assets too.
+SourceArt/**/*.blend filter=lfs diff=lfs merge=lfs -text
+SourceArt/**/*.fbx filter=lfs diff=lfs merge=lfs -text
