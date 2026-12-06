@@ -24,18 +24,6 @@ class THIRDPERSONSHOOTER_API AWorldCollectable : public AWorldInteractable, publ
 
 public:
 
-	AWorldCollectable()
-	{
-		// Set default subtext if there is only 1 item in the box
-		if (StaticInventory.Instances.Num() <= 0 && StaticInventory.Templates.Num() == 1)
-		{
-			FPickupTemplate Template = StaticInventory.Templates[0];
-			UInventoryItemDefinition* ItemDef = Template.ItemDef->GetDefaultObject<UInventoryItemDefinition>();
-
-			Option.SubText = ItemDef->DisplayName;
-		}
-	};
-
 	virtual FInventoryPickup GetPickupInventory() const override
 	{
 		return StaticInventory;
