@@ -81,8 +81,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ForceUnits="m"))
 	FRuntimeFloatCurve DistanceDamageFalloff;
 
-	// The radius for bullet traces sweep spheres (0.0 will result in a line trace)
-	// TODO: not entirely sure what the benefit of this is... while bullets have a measurable diameter, idk if this actually results in a gameplay difference?
+	// Sphere radius for the fallback aim trace (0.0 uses a line trace). Only used when the barrel is blocked from
+	// the crosshair ray and the shot is fired from the muzzle instead; it widens what that trace can pick as the
+	// aim point. It does not affect hit detection: projectiles collide using their own CollisionVolume radius.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ClampMin=0.0f, UIMin=0.0f, ForceUnits="cm"))
 	float BulletTraceSweepRadius = 1.0f;
 
