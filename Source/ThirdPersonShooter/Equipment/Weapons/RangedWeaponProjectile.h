@@ -34,8 +34,16 @@ public:
 public:
 
 	void OnConstruction(const FTransform& Transform) override;
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 public:
+
+	// Over this distance, the projectile's visible parts slide from the weapon's Muzzle socket onto the real
+	// flight path. Collision always flies the real path; only components attached directly to the collision
+	// volume are offset. 0 disables the blend.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Visual", meta=(ClampMin=0, Units="cm"))
+	float MuzzleVisualBlendDistance = 1500.0f;
 
 	// The projectile's collision volume.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
@@ -70,6 +78,22 @@ public:
 	void K2_OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
 
 private:
+	// Finds the weapon's Muzzle socket in world space. False if the weapon actor or socket isn't available.
+	bool FindMuzzleLocation(FVector& OutLocation) const;
+
+	// Offsets the visual components by the muzzle offset scaled by Alpha (1 = at the muzzle, 0 = on the real path).
+	void ApplyMuzzleVisualOffset(float Alpha);
+
 	FVector StartingLocation;
+
+	// World-space offset from the spawn point to the muzzle, captured at BeginPlay.
+	FVector MuzzleVisualOffset = FVector::ZeroVector;
+
+	// Components attached to the collision volume, and their relative locations before any offset.
+	TArray<TWeakObjectPtr<USceneComponent>> VisualComponents;
+	TArray<FVector> VisualComponentBaseLocations;
+
+	bool bBlendingMuzzleVisuals = false;
+	bool bTickEnabledBeforeBlend = false;
 
 };
