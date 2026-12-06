@@ -8,9 +8,12 @@ ColorAndOpacity tints them:
     T_UI_Hex_Border.png   hexagon outline ring   -> the white cell border
 
 The hexagon exactly fills the UV box, so a widget sized at the hexagon's natural
-1 : 0.866 ratio (73x63 for the active cell, 44x38 for the neighbours) renders it
-regular. Border thickness is in UV units, so it scales with the cell - the smaller
-neighbour cells get a proportionally thinner border, which is what the design wants.
+1 : 0.866 ratio renders it regular (146x126 for the active cell; the neighbours are
+the same widget scaled to 88x76 by a ScaleBox). The border is a true-distance ring,
+equally thick on the flat and slanted edges, sized as a fraction of the cell width so
+it scales with the cell: BORDER_PX Slate units on the active cell, which renders as
+heavy as W_Quickbar's RoundedBox outlines (see BORDER_PX below). The smaller neighbour cells get a
+proportionally thinner border, which is what the design wants.
 
 Pure stdlib, no PIL. Runs under any Python 3, including the one Unreal ships at
 Engine/Binaries/ThirdParty/Python3/Win64/python.exe - it does not need the editor:
@@ -26,17 +29,24 @@ import zlib, struct
 
 W, H = 256, 222
 SS = 4                 # supersamples per axis
-BORDER_UV = 0.034      # border thickness in UV-x units (~2.5px on a 73px cell)
+CELL_W = 146.0         # active cell width in Slate units (W_Belt SizeBox_0)
+# W_Quickbar's outlines are RoundedBox Width=2.25, but Slate's rounded-box shader
+# centres its 1px AA ramp on the box edge and clips the outer half, so they render
+# ~0.5px thinner than nominal. 1.55 was matched against them by measuring the
+# integrated brightness across both edges in a PIE capture.
+BORDER_PX = 1.55       # Slate units
+BORDER = BORDER_PX / CELL_W     # ring thickness in cell-width units
 
-NX, NY = 0.8944272, 0.4472136   # unit normal of the diagonal edges
-R = 0.4472136                   # support distance
+ASPECT = H / W                  # ~0.866, the regular flat-top hexagon's height / width
+NX, NY = 0.8660254, 0.5         # unit normal of the slanted edges (30 deg from vertical)
+APOTHEM = 0.4330127             # centre-to-edge distance for circumradius 0.5
 
 
 def sdf(qx, qy):
-    """Negative inside the flat-top hexagon that exactly fills the UV box."""
-    diag = NX * abs(qx) + NY * abs(qy) - R
-    flat = abs(qy) - 0.5
-    return max(diag, flat)
+    """Signed distance (in cell-width units), negative inside the flat-top hexagon
+    that exactly fills the UV box. qx, qy are UV offsets from the centre."""
+    x, y = abs(qx), abs(qy) * ASPECT    # undo the box's aspect so distances are isotropic
+    return max(NX * x + NY * y, y) - APOTHEM
 
 
 def coverage(px, py, test):
@@ -75,4 +85,4 @@ def build(path, test):
 
 out = sys.argv[1].rstrip("/\\") + "/" if len(sys.argv) > 1 else "./"
 print("T_UI_Hex_Fill.png   %d bytes" % build(out + "T_UI_Hex_Fill.png", lambda d: d <= 0.0))
-print("T_UI_Hex_Border.png %d bytes" % build(out + "T_UI_Hex_Border.png", lambda d: -BORDER_UV <= d <= 0.0))
+print("T_UI_Hex_Border.png %d bytes" % build(out + "T_UI_Hex_Border.png", lambda d: -BORDER <= d <= 0.0))
