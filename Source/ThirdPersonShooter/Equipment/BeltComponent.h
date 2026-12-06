@@ -6,10 +6,12 @@
 
 
 /**
- * Wrapper for QuickBarComponent that exposes the next/previous slots.
- * 
+ * Wrapper for QuickBarComponent that exposes the items that cycling next/previous would select,
+ * for the belt HUD previews.
+ *
+ * Like CycleActiveSlotForward/Backward, these skip empty slots and wrap around the ends.
+ *
  * @see UQuickBarComponent
- * @example NextItem = Slots[(GetActiveSlotIndex() + 1) % Slots.Num()]
  */
 UCLASS(Blueprintable, meta=(BlueprintSpawnableComponent))
 class THIRDPERSONSHOOTER_API UBeltComponent : public UQuickBarComponent
@@ -17,35 +19,54 @@ class THIRDPERSONSHOOTER_API UBeltComponent : public UQuickBarComponent
 	GENERATED_BODY()
 
 public:
+	/**
+	 * The item cycling backward would select. Null when there are fewer than 3 items: with 2, both
+	 * directions land on the same item and the HUD shows it only once, as the next item.
+	 */
 	UFUNCTION(BlueprintCallable, BlueprintPure=false)
 	UInventoryItemInstance* GetPreviousSlotItem()
 	{
-		int32 SlotIndex = GetActiveSlotIndex() - 1;
-
-		if (SlotIndex < 0)
-		{
-			SlotIndex = GetSlots().Num() - 1;
-		}
-
-		return GetItemAtSlot(SlotIndex);
+		return CountFilledSlots() < 3 ? nullptr : FindFilledSlotItem(-1);
 	}
 
+	/** The item cycling forward would select. Null when there is no other item to cycle to. */
 	UFUNCTION(BlueprintCallable, BlueprintPure=false)
 	UInventoryItemInstance* GetNextSlotItem()
 	{
-		int32 SlotIndex = GetActiveSlotIndex() + 1;
+		return FindFilledSlotItem(1);
+	}
 
-		if (SlotIndex - 1 < 0)
+private:
+	int32 CountFilledSlots() const
+	{
+		int32 Count = 0;
+		const int32 Num = GetSlots().Num();
+		for (int32 i = 0; i < Num; ++i)
+		{
+			Count += GetItemAtSlot(i) != nullptr ? 1 : 0;
+		}
+		return Count;
+	}
+
+	/** Walks from the active slot in Direction (+1/-1), wrapping, to the first filled slot that isn't the active one. */
+	UInventoryItemInstance* FindFilledSlotItem(const int32 Direction) const
+	{
+		const int32 Num = GetSlots().Num();
+		const int32 Active = GetActiveSlotIndex();
+		if (Num < 2 || Active < 0)
 		{
 			return nullptr;
 		}
 
-		if (SlotIndex >= GetSlots().Num())
+		for (int32 Step = 1; Step < Num; ++Step)
 		{
-			SlotIndex = 0;
+			const int32 Index = ((Active + Direction * Step) % Num + Num) % Num;
+			if (UInventoryItemInstance* Item = GetItemAtSlot(Index))
+			{
+				return Item;
+			}
 		}
-
-		return GetItemAtSlot(SlotIndex);
+		return nullptr;
 	}
 };
 
