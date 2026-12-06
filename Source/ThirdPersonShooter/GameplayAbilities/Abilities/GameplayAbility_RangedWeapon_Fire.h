@@ -38,9 +38,17 @@ public:
 		bool bWasCancelled
 	) override;
 
-	// Returns a transform that is based on the current spread angle (pre-spread)
+	// Returns the pre-spread projectile spawn transform. Normally this is on the crosshair ray, level with the
+	// muzzle and pointing along the ray, so shots land under the crosshair at any distance. If something sits
+	// between the barrel and that ray (hugging a wall or corner), it falls back to the muzzle, aimed at whatever
+	// the crosshair ray hits, so the shot can't pass through the obstruction. Radius and MaxTraceDistanceInCm
+	// only apply to that fallback's aim trace.
 	UFUNCTION(BlueprintCallable, Category="Weapon|Accuracy")
 	virtual FTransform GetBaseProjectileSpawnTransform(float Radius, float MaxTraceDistanceInCm = 10000.0f) const;
+
+	// World location of the weapon's Muzzle socket, for muzzle flash and other fire effects.
+	UFUNCTION(BlueprintPure, Category="Weapon|Accuracy")
+	FVector GetMuzzleLocation() const;
 
 	// Returns a spread rotator that is based on the current spread angle & multipliers
 	UFUNCTION(BlueprintCallable, Category="Weapon|Accuracy")

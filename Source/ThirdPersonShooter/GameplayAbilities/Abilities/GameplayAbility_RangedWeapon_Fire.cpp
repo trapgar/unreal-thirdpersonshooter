@@ -12,6 +12,8 @@
 
 UE_DEFINE_GAMEPLAY_TAG(TAG_Gameplay_Message_Weapon_Fired, "Gameplay.Message.Weapon.Fired");
 
+static const FName NAME_Muzzle(TEXT("Muzzle"));
+
 void UGameplayAbility_RangedWeapon_Fire::OnGiveAbility(const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilitySpec& Spec)
 {
 	Super::OnGiveAbility(ActorInfo, Spec);
@@ -96,58 +98,57 @@ FTransform UGameplayAbility_RangedWeapon_Fire::GetBaseProjectileSpawnTransform(f
 	FRotator ViewRotation;
 	Controller->GetPlayerViewPoint(/*OutViewLocation*/ ViewLocation, /*OutViewRotation*/ ViewRotation);
 
-	TArray<FHitResult> HitResults;
-	FVector StartTrace = ViewLocation;
-	FVector EndTrace = ViewLocation + UKismetMathLibrary::GetForwardVector(ViewRotation) * MaxTraceDistanceInCm;
-	ECollisionChannel TraceChannel = Custom_TraceChannel_Projectile;
+	const FVector AimDirection = ViewRotation.Vector();
+	const FTransform MuzzleTransform = WeaponComponent->GetSocketTransform(NAME_Muzzle, ERelativeTransformSpace::RTS_World);
+	const FVector MuzzleLocation = MuzzleTransform.GetLocation();
+
+	// The point on the crosshair ray level with the muzzle. Firing from here keeps every shot on the
+	// crosshair no matter what is (or isn't) under it, and skips anything between the camera and the pawn.
+	const double MuzzleDepth = FMath::Max(0.0, FVector::DotProduct(MuzzleLocation - ViewLocation, AimDirection));
+	const FVector RayStart = ViewLocation + AimDirection * MuzzleDepth;
+
+	const ECollisionChannel TraceChannel = Custom_TraceChannel_Projectile;
 	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(GetBaseProjectileSpawnTransform), /*bTraceComplex=*/ true, /*IgnoreActor=*/ Pawn);
+
+	if (AActor* WeaponActor = WeaponComponent->GetOwner())
+	{
+		TraceParams.AddIgnoredActor(WeaponActor);
+	}
+
+	// Is anything between the barrel and the crosshair ray?
+	FHitResult BarrelHit;
+
+	if (!GetWorld()->LineTraceSingleByChannel(BarrelHit, MuzzleLocation, RayStart, TraceChannel, TraceParams))
+	{
+		return FTransform(ViewRotation, RayStart);
+	}
+
+	// Blocked: fire from the muzzle at whatever the crosshair ray hits, so the obstruction takes the shot
+	// instead of the projectile appearing on the far side of it.
+	const FVector RayEnd = RayStart + AimDirection * MaxTraceDistanceInCm;
+	FHitResult AimHit;
+	bool bAimHit;
 
 	if (Radius > 0.0f)
 	{
-		GetWorld()->SweepMultiByChannel(HitResults, StartTrace, EndTrace, FQuat::Identity, TraceChannel, FCollisionShape::MakeSphere(Radius), TraceParams);
+		bAimHit = GetWorld()->SweepSingleByChannel(AimHit, RayStart, RayEnd, FQuat::Identity, TraceChannel, FCollisionShape::MakeSphere(Radius), TraceParams);
 	}
 	else
 	{
-		GetWorld()->LineTraceMultiByChannel(HitResults, StartTrace, EndTrace, TraceChannel, TraceParams);
+		bAimHit = GetWorld()->LineTraceSingleByChannel(AimHit, RayStart, RayEnd, TraceChannel, TraceParams);
 	}
 
-	FHitResult Hit(ForceInit);
+	const FVector AimPoint = bAimHit ? FVector(AimHit.ImpactPoint) : RayEnd;
+	const FVector BulletSpawnLocation = MuzzleLocation + MuzzleTransform.GetRotation().GetForwardVector() * 2.0f;
+	const FRotator BulletSpawnRotation = UKismetMathLibrary::FindLookAtRotation(BulletSpawnLocation, AimPoint);
 
-	if (HitResults.Num() > 0)
-	{
-		// Filter the output list to prevent multiple hits on the same actor;
-		// this is to prevent a single bullet dealing damage multiple times to
-		// a single actor if using an overlap trace
-		for (FHitResult& CurHitResult : HitResults)
-		{
-			auto Pred = [&CurHitResult](const FHitResult& Other)
-			{
-				return Other.HitObjectHandle == CurHitResult.HitObjectHandle;
-			};
+	return FTransform(BulletSpawnRotation, BulletSpawnLocation);
+}
 
-			if (!HitResults.ContainsByPredicate(Pred))
-			{
-				HitResults.Add(CurHitResult);
-			}
-		}
-
-		Hit = HitResults.Last();
-	}
-	else
-	{
-		Hit.TraceStart = StartTrace;
-		Hit.TraceEnd = EndTrace;
-		Hit.ImpactPoint = EndTrace;
-	}
-
-	FTransform Transform = WeaponComponent->GetSocketTransform("Muzzle", ERelativeTransformSpace::RTS_World);
-	FVector Location = Transform.GetLocation();
-	FRotator Rotation = Transform.Rotator();
-	FVector TwoCentimeters = UKismetMathLibrary::GetForwardVector(Rotation) * 2.0f;
-	FVector BulletSpawnLocation = Location + TwoCentimeters;
-	FRotator BulletSpawnRotation = UKismetMathLibrary::FindLookAtRotation(BulletSpawnLocation, Hit.ImpactPoint);
-
-	return UKismetMathLibrary::MakeTransform(BulletSpawnLocation, BulletSpawnRotation, FVector(1.0f, 1.0f, 1.0f));
+FVector UGameplayAbility_RangedWeapon_Fire::GetMuzzleLocation() const
+{
+	check(WeaponComponent);
+	return WeaponComponent->GetSocketLocation(NAME_Muzzle);
 }
 
 FRotator UGameplayAbility_RangedWeapon_Fire::GetProjectileSpreadRotator() const

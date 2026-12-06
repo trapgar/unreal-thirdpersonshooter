@@ -1,5 +1,6 @@
 #include "Equipment/Weapons/RangedWeaponProjectile.h"
 #include "Equipment/Weapons/RangedWeaponItemInstance.h"
+#include "Inventory/InventoryItemInstance.h"
 #include "Components/SphereComponent.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -30,6 +31,10 @@ ARangedWeaponProjectile::ARangedWeaponProjectile()
 	InitialLifeSpan = 3.0f;
 	bReplicates = true;
 
+	// Ticks only while the muzzle visual blend runs (see BeginPlay).
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+
 	CollisionVolume->OnComponentHit.AddDynamic(this, &ARangedWeaponProjectile::OnHit);
 }
 
@@ -46,6 +51,129 @@ void ARangedWeaponProjectile::OnConstruction(const FTransform & Transform)
 		ProjectileMovementComponent->InitialSpeed = Weapon->MuzzleVelocity * 100;
 		ProjectileMovementComponent->MaxSpeed = Weapon->MuzzleVelocity * 100;
 		ProjectileMovementComponent->ProjectileGravityScale *= Weapon->GravityScale;
+	}
+}
+
+void ARangedWeaponProjectile::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// Shots spawn on the crosshair ray rather than at the muzzle. Shift the visuals back to the muzzle and let
+	// them slide onto the real path over MuzzleVisualBlendDistance, so the shot still reads as leaving the barrel.
+	if (MuzzleVisualBlendDistance <= 0.0f)
+	{
+		return;
+	}
+
+	FVector MuzzleLocation;
+
+	if (!FindMuzzleLocation(MuzzleLocation))
+	{
+		return;
+	}
+
+	const FVector Offset = MuzzleLocation - GetActorLocation();
+
+	// Nothing to hide (spawned at the muzzle), or too far to be a real muzzle offset (spawned by something else).
+	constexpr double MinOffset = 1.0;
+	constexpr double MaxOffset = 200.0;
+
+	if (Offset.SizeSquared() < FMath::Square(MinOffset) || Offset.SizeSquared() > FMath::Square(MaxOffset))
+	{
+		return;
+	}
+
+	for (USceneComponent* Child : CollisionVolume->GetAttachChildren())
+	{
+		if (Child)
+		{
+			VisualComponents.Add(Child);
+			VisualComponentBaseLocations.Add(Child->GetRelativeLocation());
+		}
+	}
+
+	if (VisualComponents.IsEmpty())
+	{
+		return;
+	}
+
+	MuzzleVisualOffset = Offset;
+	bBlendingMuzzleVisuals = true;
+	ApplyMuzzleVisualOffset(1.0f);
+
+	// Run after the movement component so each frame's offset matches that frame's position and rotation.
+	bTickEnabledBeforeBlend = IsActorTickEnabled();
+	AddTickPrerequisiteComponent(ProjectileMovementComponent);
+	SetActorTickEnabled(true);
+}
+
+void ARangedWeaponProjectile::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (!bBlendingMuzzleVisuals)
+	{
+		return;
+	}
+
+	const double Travelled = FVector::Dist(GetActorLocation(), StartingLocation);
+	const float Alpha = 1.0f - FMath::Clamp(static_cast<float>(Travelled / MuzzleVisualBlendDistance), 0.0f, 1.0f);
+
+	ApplyMuzzleVisualOffset(Alpha);
+
+	if (Alpha <= 0.0f)
+	{
+		bBlendingMuzzleVisuals = false;
+
+		if (!bTickEnabledBeforeBlend)
+		{
+			SetActorTickEnabled(false);
+		}
+	}
+}
+
+bool ARangedWeaponProjectile::FindMuzzleLocation(FVector& OutLocation) const
+{
+	static const FName NAME_Muzzle(TEXT("Muzzle"));
+
+	if (!Weapon)
+	{
+		return false;
+	}
+
+	// Same lookup the fire ability uses: the equipment's spawned actor, else the inventory item's.
+	AActor* WeaponActor = Weapon->FindSpawnedActorByClass<AActor>();
+
+	if (!WeaponActor)
+	{
+		if (UInventoryItemInstance* Item = Weapon->GetAssociatedItem())
+		{
+			WeaponActor = Item->FindSpawnedActorByClass<AActor>();
+		}
+	}
+
+	USceneComponent* WeaponRoot = WeaponActor ? WeaponActor->GetRootComponent() : nullptr;
+
+	if (!WeaponRoot || !WeaponRoot->DoesSocketExist(NAME_Muzzle))
+	{
+		return false;
+	}
+
+	OutLocation = WeaponRoot->GetSocketLocation(NAME_Muzzle);
+	return true;
+}
+
+void ARangedWeaponProjectile::ApplyMuzzleVisualOffset(float Alpha)
+{
+	// The offset is in world space; the children sit in the collision volume's space, which turns with velocity.
+	const FVector LocalOffset = CollisionVolume->GetComponentTransform().InverseTransformVectorNoScale(MuzzleVisualOffset * Alpha);
+
+	for (int32 Index = 0; Index < VisualComponents.Num(); ++Index)
+	{
+		if (USceneComponent* Visual = VisualComponents[Index].Get())
+		{
+			Visual->SetRelativeLocation(VisualComponentBaseLocations[Index] + LocalOffset);
+		}
 	}
 }
 
