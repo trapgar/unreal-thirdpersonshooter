@@ -35,6 +35,7 @@ This will prevent Code from searching the entire Unreal Engine source, which is 
 
 ## Developer Notes
 - [sym.gg](https://sym.gg) for weapon balancing stats
+- [icon-sets.iconify.design](https://icon-sets.iconify.design/game-icons/) for game icons
 - Lyra uses `FFastArraySerializer` in `LyraEquipmentManagerComponent.h` and the linker breaks when I try to import the header file
     - I'm sure this is important for multiplayer, so will need to address this eventually
     - I've fixed the linker error, but need to go back and implement the removed `FFastArraySerializer` references
