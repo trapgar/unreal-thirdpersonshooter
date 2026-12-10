@@ -6,6 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 An Unreal Engine 5.8 third-person shooter. It rebuilds an earlier Lyra-based game without the Lyra template, keeping only the Lyra patterns it understands, and it prefers C++ over Blueprints so changes are diffable. Many classes still mirror their Lyra counterparts (often with a `Modular` prefix instead of `Lyra`), so Lyra's source is a useful reference for intent. The project has one game module, `Source/ThirdPersonShooter`, plus local plugins in `Plugins/` (CommonGame, CommonUser, GameplayMessageRouter, ModularGameplayActors, UIExtension).
 
+## C++ over Blueprints
+
+Prefer C++ to Blueprints. Blueprints are binary LFS assets, so their changes can't be reviewed or diffed in git, while C++ changes can.
+
+- Put new gameplay logic in C++. Expose what designers need to tune or wire up through `UPROPERTY`/`UFUNCTION` (`BlueprintReadOnly`, `BlueprintCallable`, `BlueprintImplementableEvent`) rather than writing the logic in a Blueprint graph.
+- Keep Blueprints for what is naturally asset work: data and defaults, asset references, anim graphs and state machines, widget layout, and thin subclasses of C++ classes.
+- When a task means changing logic that lives in a Blueprint graph, consider whether it belongs in C++ instead, and say so before rewriting it.
+
 ## Building
 
 Engine install: `C:\Program Files\Epic Games\UE_5.8`. Build the editor target from the repo root:
