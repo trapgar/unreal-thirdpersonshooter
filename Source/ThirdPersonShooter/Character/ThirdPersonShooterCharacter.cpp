@@ -1,5 +1,6 @@
 #include "ThirdPersonShooterCharacter.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/GameFrameworkComponentManager.h"
 #include "GameplayAbilities/ModularAbilitySystemComponent.h"
 #include "ThirdPersonShooterCharacterMovementComponent.h"
@@ -69,6 +70,16 @@ void AThirdPersonShooterCharacter::PreInitializeComponents()
 void AThirdPersonShooterCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	LinkUnarmedAnimLayers();
+}
+
+void AThirdPersonShooterCharacter::LinkUnarmedAnimLayers()
+{
+	if (UnarmedAnimLayers && GetMesh())
+	{
+		GetMesh()->LinkAnimClassLayers(UnarmedAnimLayers);
+	}
 }
 
 void AThirdPersonShooterCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)

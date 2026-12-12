@@ -95,6 +95,14 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure=false)
 	UInventoryItemInstance* GetActiveSlotItem() const;
 
+	// Returns the equipment instance equipped from the active slot, or null when holstered or nothing is equipped. Only valid on the server: it isn't replicated.
+	UFUNCTION(BlueprintCallable, BlueprintPure=false, Category=Equipment)
+	UEquipmentItemInstance* GetEquippedItem() const { return EquippedItem; }
+
+	// Unequips the active slot's item and leaves no slot active, as at the start. The item stays in its slot, so selecting or cycling to it draws it again.
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category=Equipment)
+	void HolsterActiveSlot();
+
 	// Returns the inventory item in the specified quickbar slot
 	UFUNCTION(BlueprintCallable, BlueprintPure=false)
 	UInventoryItemInstance* GetItemAtSlot(int32 SlotIndex) const { return Slots.IsValidIndex(SlotIndex) ? Slots[SlotIndex] : nullptr; };

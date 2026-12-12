@@ -3,6 +3,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Camera/DynamicCameraComponent.h"
+#include "Character/ThirdPersonShooterCharacter.h"
+#include "Equipment/Fragments/EquipmentFragment_AnimationLayers.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(RangedWeaponItemInstance)
 
@@ -26,6 +28,16 @@ void URangedWeaponItemInstance::OnEquipped()
 void URangedWeaponItemInstance::OnUnequipped()
 {
 	Super::OnUnequipped();
+
+	// The Blueprint OnUnequipped re-picks this weapon's own layer, so put the unarmed layers back afterwards.
+	// When switching weapons, the next weapon links its layers when it is equipped.
+	if (FindFragmentByClass<UEquipmentFragment_AnimationLayers>())
+	{
+		if (AThirdPersonShooterCharacter* Character = Cast<AThirdPersonShooterCharacter>(GetInstigator()))
+		{
+			Character->LinkUnarmedAnimLayers();
+		}
+	}
 }
 
 void URangedWeaponItemInstance::Tick(float DeltaSeconds)

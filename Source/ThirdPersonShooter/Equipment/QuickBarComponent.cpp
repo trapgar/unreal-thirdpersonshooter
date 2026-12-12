@@ -135,6 +135,18 @@ void UQuickBarComponent::SetActiveSlotIndex_Implementation(int32 NewIndex)
 	}
 }
 
+void UQuickBarComponent::HolsterActiveSlot_Implementation()
+{
+	if (EquippedItem != nullptr)
+	{
+		UnequipItemInSlot();
+
+		// Back to the no-active-slot state the quickbar starts in, so the HUD and reticle clear like they do before anything is equipped
+		ActiveSlotIndex = INDEX_NONE;
+		OnRep_ActiveSlotIndex();
+	}
+}
+
 UInventoryItemInstance* UQuickBarComponent::GetActiveSlotItem() const
 {
 	return Slots.IsValidIndex(ActiveSlotIndex) ? Slots[ActiveSlotIndex] : nullptr;
