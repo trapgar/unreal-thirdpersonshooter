@@ -78,6 +78,20 @@ protected:
 	// Handles to abilities that have their input held.
 	TArray<FGameplayAbilitySpecHandle> InputHeldSpecHandles;
 
+	// How long a press of an OnInputTriggered ability (e.g. a semi-auto trigger pull) is remembered when it fails
+	// because the weapon isn't ready to fire yet (Ability.ActivateFail.FireRate). The press is retried every frame
+	// and fires as soon as the weapon is ready, so clicking faster than RoundsPerMinute lands on it instead of
+	// dropping shots. 0 disables buffering.
+	UPROPERTY(EditDefaultsOnly, Category="Input", meta=(ClampMin=0.0, UIMin=0.0, ForceUnits="s"))
+	float FireRateInputBufferTime = 0.15f;
+
+	// Buffered presses that failed on fire rate, mapped to the world time their buffer expires.
+	TMap<FGameplayAbilitySpecHandle, double> BufferedFirePresses;
+
+	// Set by NotifyAbilityFailed when an activation fails with Ability.ActivateFail.FireRate, so ProcessAbilityInput
+	// can tell a "not ready yet" failure from any other.
+	bool bLastActivationFailedOnFireRate = false;
+
 	// Number of abilities running in each activation group.
 	int32 ActivationGroupCounts[(uint8)EModularAbilityActivationGroup::MAX];
 };
