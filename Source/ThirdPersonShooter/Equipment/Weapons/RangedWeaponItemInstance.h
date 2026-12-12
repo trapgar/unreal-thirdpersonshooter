@@ -191,9 +191,25 @@ public:
 
 public:
 
+	// Seconds between shots at RoundsPerMinute
+	double GetFireInterval() const { return 60.0 / RoundsPerMinute; }
+
+	// True once the fire interval has passed since the last shot. Tolerance lets a shot through that many
+	// seconds early, which the server uses for remote clients whose fire requests arrive with network jitter.
+	bool IsReadyToFire(double Tolerance = 0.0) const { return GetWorld()->GetTimeSeconds() >= NextFireTime - Tolerance; }
+
 	void Fire()
 	{
-		TimeLastFired = GetWorld()->GetTimeSeconds();
+		const UWorld* World = GetWorld();
+		const double Now = World->GetTimeSeconds();
+
+		// Schedule the next shot from when this one was due, not from now. Abilities can only activate on frame
+		// boundaries, so a held trigger fires up to one frame late; carrying that lateness over keeps the average
+		// rate at RoundsPerMinute. A shot more than a frame late is a new trigger pull, so it starts from now.
+		const bool bOnSchedule = (Now - NextFireTime) <= World->GetDeltaSeconds();
+		NextFireTime = (bOnSchedule ? NextFireTime : Now) + GetFireInterval();
+
+		TimeLastFired = Now;
 		AccumulatedSpreadAngle += SpreadAngleAccumulationPerShot;
 		bHas1InTheChamber = GetAssociatedItem()->GetStatTagStackCount(TAG_Equipment_Weapon_Ammunition) > 0;
 	};
@@ -281,6 +297,8 @@ private:
 private:
 	float TimeLastFired = 0.0f;
 	float TimeLastEquipped = 0.0f;
+	// World time when the next shot is allowed (see Fire())
+	double NextFireTime = 0.0;
 	// The current spread angle accumulated by automatic fire
 	float AccumulatedSpreadAngle = 0.0f;
 	float AccumulatedSpreadAngleMultiplier = 1.0f;

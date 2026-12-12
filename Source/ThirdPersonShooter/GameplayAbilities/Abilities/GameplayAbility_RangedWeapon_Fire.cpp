@@ -3,6 +3,7 @@
 #include "Inventory/InventoryItemInstance.h"
 #include "Equipment/EquipmentManagerComponent.h"
 #include "NativeGameplayTags.h"
+#include "ThirdPersonShooterGameplayTags.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "Messages/GameplayVerbMessage.h"
@@ -45,6 +46,39 @@ void UGameplayAbility_RangedWeapon_Fire::OnGiveAbility(const FGameplayAbilityAct
 void UGameplayAbility_RangedWeapon_Fire::OnRemoveAbility(const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilitySpec& Spec)
 {
 	Super::OnRemoveAbility(ActorInfo, Spec);
+}
+
+bool UGameplayAbility_RangedWeapon_Fire::CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayTagContainer* SourceTags,
+	const FGameplayTagContainer* TargetTags,
+	FGameplayTagContainer* OptionalRelevantTags
+) const
+{
+	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
+	{
+		return false;
+	}
+
+	const URangedWeaponItemInstance* RangedWeapon = GetAssociatedWeapon();
+
+	// The server checks a remote client's predicted shots against its own clock, and network jitter can deliver
+	// one a little early. Allow half an interval of slack there; NextFireTime still advances by a full interval
+	// per shot, so the average rate can't exceed RoundsPerMinute.
+	const bool bRemoteClientShot = ActorInfo && !ActorInfo->IsLocallyControlled();
+	const double Tolerance = bRemoteClientShot ? RangedWeapon->GetFireInterval() * 0.5 : 0.0;
+
+	if (!RangedWeapon->IsReadyToFire(Tolerance))
+	{
+		if (OptionalRelevantTags)
+		{
+			OptionalRelevantTags->AddTag(ThirdPersonShooterGameplayTags::Ability_ActivateFail_FireRate);
+		}
+
+		return false;
+	}
+
+	return true;
 }
 
 void UGameplayAbility_RangedWeapon_Fire::ActivateAbility(const FGameplayAbilitySpecHandle Handle,

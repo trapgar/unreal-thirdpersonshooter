@@ -1,6 +1,7 @@
 #include "GameplayAbilities/ModularAbilitySystemComponent.h"
 
 #include "CustomLogChannels.h"
+#include "ThirdPersonShooterGameplayTags.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ModularAbilitySystemComponent)
 
@@ -106,6 +107,14 @@ void UModularAbilitySystemComponent::NotifyAbilityActivated(const FGameplayAbili
 void UModularAbilitySystemComponent::NotifyAbilityFailed(const FGameplayAbilitySpecHandle Handle, UGameplayAbility* Ability, const FGameplayTagContainer& FailureReason)
 {
 	Super::NotifyAbilityFailed(Handle, Ability, FailureReason);
+
+	// A held trigger retries the fire ability every frame until the weapon is ready again. Those retries are
+	// expected, so don't report them (it would trigger dry fire and K2_OnFailedToActivate every frame).
+	if (FailureReason.HasTagExact(ThirdPersonShooterGameplayTags::Ability_ActivateFail_FireRate))
+	{
+		bLastActivationFailedOnFireRate = true;
+		return;
+	}
 
 	if (APawn* Avatar = Cast<APawn>(GetAvatarActor()))
 	{
@@ -257,6 +266,30 @@ void UModularAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool b
 	static TArray<FGameplayAbilitySpecHandle> AbilitiesToActivate;
 	AbilitiesToActivate.Reset();
 
+	// Presses of OnInputTriggered abilities this frame; only these get buffered when they fail on fire rate.
+	// (Held WhileInputActive abilities retry every frame anyway, and buffering them would fire after release.)
+	static TArray<FGameplayAbilitySpecHandle> TriggeredPressesToActivate;
+	TriggeredPressesToActivate.Reset();
+
+	//
+	// Retry buffered presses that failed because the weapon wasn't ready to fire yet.
+	//
+	const double Now = GetWorld()->GetTimeSeconds();
+
+	for (auto It = BufferedFirePresses.CreateIterator(); It; ++It)
+	{
+		const FGameplayAbilitySpec* AbilitySpec = FindAbilitySpecFromHandle(It.Key());
+
+		if (!AbilitySpec || Now > It.Value())
+		{
+			It.RemoveCurrent();
+		}
+		else if (!AbilitySpec->IsActive())
+		{
+			AbilitiesToActivate.AddUnique(It.Key());
+		}
+	}
+
 	//@TODO: See if we can use FScopedServerAbilityRPCBatcher ScopedRPCBatcher in some of these loops
 
 	//
@@ -301,6 +334,7 @@ void UModularAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool b
 					if (AbilityCDO->GetActivationPolicy() == EModularAbilityActivationPolicy::OnInputTriggered)
 					{
 						AbilitiesToActivate.AddUnique(AbilitySpec->Handle);
+						TriggeredPressesToActivate.AddUnique(AbilitySpec->Handle);
 					}
 				}
 			}
@@ -314,8 +348,24 @@ void UModularAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool b
 	//
 	for (const FGameplayAbilitySpecHandle& AbilitySpecHandle : AbilitiesToActivate)
 	{
+		bLastActivationFailedOnFireRate = false;
 		TryActivateAbility(AbilitySpecHandle);
+
+		if (!bLastActivationFailedOnFireRate)
+		{
+			// Fired, or failed for a real reason (out of ammo, blocked, ...): either way the press is used up.
+			BufferedFirePresses.Remove(AbilitySpecHandle);
+		}
+		else if (FireRateInputBufferTime > 0.0f
+			&& TriggeredPressesToActivate.Contains(AbilitySpecHandle)
+			&& !BufferedFirePresses.Contains(AbilitySpecHandle))
+		{
+			// Not ready yet: remember the press. Re-pressing while one is buffered doesn't extend its window.
+			BufferedFirePresses.Add(AbilitySpecHandle, Now + FireRateInputBufferTime);
+		}
 	}
+
+	bLastActivationFailedOnFireRate = false;
 
 	//
 	// Process all abilities that had their input released this frame.
@@ -349,6 +399,7 @@ void UModularAbilitySystemComponent::ClearAbilityInput()
 	InputPressedSpecHandles.Reset();
 	InputReleasedSpecHandles.Reset();
 	InputHeldSpecHandles.Reset();
+	BufferedFirePresses.Reset();
 }
 
 void UModularAbilitySystemComponent::HandleControllerChanged()
