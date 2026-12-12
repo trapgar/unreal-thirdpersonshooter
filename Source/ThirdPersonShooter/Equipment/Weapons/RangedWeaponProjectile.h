@@ -45,6 +45,7 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, meta=(DisplayName="Projectile Movement Component"))
 	UProjectileMovementComponent* ProjectileMovementComponent;
 
+	// Parent RangedWeaponItemInstance of the projectile
 	UPROPERTY(BlueprintReadOnly, meta=(ExposeOnSpawn = true))
 	URangedWeaponItemInstance* Weapon;
 
@@ -56,11 +57,11 @@ public:
 	UFUNCTION()
 	void OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
 
-	/** Please add a variable description */
+	/** Decal to spawn on projectile impact (bullet hole, etc) */
 	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="Default")
 	TObjectPtr<UNiagaraComponent> ImpactDecal;
 
-	/** Please add a variable description */
+	/** VFX to spawn on projectile impact (sparks, etc) */
 	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="Default")
 	TObjectPtr<UNiagaraComponent> ImpactSystem;
 
