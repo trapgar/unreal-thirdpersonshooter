@@ -24,6 +24,9 @@ class THIRDPERSONSHOOTER_API AWorldCollectable : public AWorldInteractable, publ
 
 public:
 
+	// Marks the option blocked when the requesting avatar's inventory has no room for anything in this pickup
+	virtual void GatherInteractionOptions(const FInteractionQuery& InteractQuery, FInteractionOptionBuilder& InteractionBuilder) override;
+
 	virtual FInventoryPickup GetPickupInventory() const override
 	{
 		return StaticInventory;

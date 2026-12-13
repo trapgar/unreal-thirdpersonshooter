@@ -98,6 +98,10 @@ public:
 	UFUNCTION(BlueprintPure)
 	static TScriptInterface<IPickupable> GetFirstPickupableFromActor(AActor* Actor);
 
+	// True if picking up Pickup would add at least one of its items to InventoryComponent, after stack and ammo caps
+	UFUNCTION(BlueprintPure)
+	static bool CanAddPickupToInventory(const UInventoryManagerComponent* InventoryComponent, TScriptInterface<IPickupable> Pickup);
+
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, meta = (WorldContext = "Ability"))
 	static void AddPickupToInventory(UInventoryManagerComponent* InventoryComponent, TScriptInterface<IPickupable> Pickup);
 };

@@ -99,7 +99,11 @@ struct FInventoryList
 public:
 	TArray<FReadOnlyInventoryEntry> GetAllItems() const;
 
-	UInventoryItemInstance* AddEntry(UInventoryItemDefinition* ItemDef, int32 StackCount);
+	/**
+	 * Adds StackCount of ItemDef. Items with MaxStackCount > 1 share one entry per definition, capped at MaxStackCount,
+	 * so the existing instance is returned and bOutNewEntry is false when the add merged into it.
+	 */
+	UInventoryItemInstance* AddEntry(UInventoryItemDefinition* ItemDef, int32 StackCount, bool& bOutNewEntry);
 	void RemoveEntry(UInventoryItemInstance *Instance);
 
 	bool NetDeltaSerialize(FNetDeltaSerializeInfo &DeltaParms)
@@ -178,6 +182,13 @@ public:
 	// Returns the aggregated stack count of all the items matching the given item definition
 	UFUNCTION(BlueprintCallable, Category=Inventory)
 	int32 GetTotalItemCountByDefinition(TSubclassOf<UInventoryItemDefinition> ItemDef) const;
+
+	/**
+	 * Returns how much of an add would actually land, after caps: MaxStackCount for stackable items, the reserve
+	 * maximum for ammunition (in rounds, using the definition's own refill StackCount), uncapped otherwise.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category=Inventory)
+	int32 GetAddableStackCount(TSubclassOf<UInventoryItemDefinition> ItemDef, int32 StackCount = 1) const;
 
 	// Removes the specified number of inventory items that match the given item def
 	bool ConsumeItemsByDefinition(TSubclassOf<UInventoryItemDefinition> ItemDef, int32 NumToConsume);

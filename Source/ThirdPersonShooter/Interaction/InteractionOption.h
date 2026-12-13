@@ -61,6 +61,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TSoftClassPtr<UUserWidget> InteractionWidgetClass;
 
+	/**
+	 * True when the target is interactable in general but not for this instigator right now (e.g. a pickup that would
+	 * add nothing to a full inventory). The option is still presented, so the prompt can show a muted state, but
+	 * TriggerInteraction ignores it.
+	 */
+	UPROPERTY(BlueprintReadOnly)
+	bool bBlocked = false;
+
 	//--------------------------------------------------------------
 
 public:
@@ -71,6 +79,7 @@ public:
 			TargetAbilitySystem == Other.TargetAbilitySystem &&
 			TargetInteractionAbilityHandle == Other.TargetInteractionAbilityHandle &&
 			InteractionWidgetClass == Other.InteractionWidgetClass &&
+			bBlocked == Other.bBlocked &&
 			Text.IdenticalTo(Other.Text) &&
 			SubText.IdenticalTo(Other.SubText);
 	}

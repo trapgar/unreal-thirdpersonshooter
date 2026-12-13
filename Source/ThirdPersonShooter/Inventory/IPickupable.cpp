@@ -35,6 +35,26 @@ TScriptInterface<IPickupable> UPickupableStatics::GetFirstPickupableFromActor(AA
 	return TScriptInterface<IPickupable>();
 }
 
+bool UPickupableStatics::CanAddPickupToInventory(const UInventoryManagerComponent* InventoryComponent, TScriptInterface<IPickupable> Pickup)
+{
+	if (!InventoryComponent || !Pickup)
+	{
+		return false;
+	}
+
+	const FInventoryPickup PickupInventory = Pickup->GetPickupInventory();
+	for (const FPickupTemplate& Template : PickupInventory.Templates)
+	{
+		if (InventoryComponent->GetAddableStackCount(Template.ItemDef, Template.StackCount) > 0)
+		{
+			return true;
+		}
+	}
+
+	// Instances aren't added by AddPickupToInventory yet, so they don't make a pickup worth taking
+	return false;
+}
+
 void UPickupableStatics::AddPickupToInventory(UInventoryManagerComponent* InventoryComponent, TScriptInterface<IPickupable> Pickup)
 {
 	if (InventoryComponent && Pickup)
