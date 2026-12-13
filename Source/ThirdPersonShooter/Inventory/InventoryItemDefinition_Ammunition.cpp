@@ -66,11 +66,17 @@ FString UWeaponAmmunitionFunctionLibrary::GetAmmunitionDebugString(const AActor*
 		{ TEXT("Sidearm"),  CombatSet->GetAmmoStackCount_Sidearm(),  CombatSet->GetMaxAmmoStackCount_Sidearm() },
 	};
 
+	// B_InventoryManagerComponent's DEBUG Print Inventory writes RightPad(Name, 50) + "x" + Count, so its lines end at
+	// column 52 for single-digit counts. Right-align the ammo values to that same column.
+	constexpr int32 LineEndColumn = 52;
+
 	FString Result;
 	for (const FAmmoRow& Row : Rows)
 	{
-		Result += FString(Row.Name).RightPad(50);
-		Result += FString::Printf(TEXT("%d / %d\r\n"), FMath::RoundToInt(Row.Current), FMath::RoundToInt(Row.Max));
+		const FString Value = FString::Printf(TEXT("%3d / %3d"), FMath::RoundToInt(Row.Current), FMath::RoundToInt(Row.Max));
+		Result += FString(Row.Name).RightPad(FMath::Max(0, LineEndColumn - Value.Len()));
+		Result += Value;
+		Result += TEXT("\r\n");
 	}
 
 	return Result;
