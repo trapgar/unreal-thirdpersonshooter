@@ -3,6 +3,7 @@
 #include "Engine/ActorChannel.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "Inventory/InventoryItemDefinition.h"
+#include "Inventory/InventoryItemDefinition_Ammunition.h"
 #include "Inventory/InventoryItemInstance.h"
 #include "Net/UnrealNetwork.h"
 
@@ -42,9 +43,16 @@ void FInventoryList::BroadcastChangeMessage(UInventoryItemInstance* Instance, in
 	MessageSystem.BroadcastMessage(TAG_Gameplay_Message_Inventory_StackChanged, Message);
 }
 
-UInventoryItemInstance *FInventoryList::AddEntry(UInventoryItemDefinition* ItemDef, int32 StackCount)
+static bool IsStackable(const UInventoryItemDefinition* ItemDef)
+{
+	// Ammunition never stays in the inventory (its count lives on PawnCombatSet), so it is never merged
+	return ItemDef->MaxStackCount > 1 && !ItemDef->IsA<UInventoryItemDefinition_Ammunition>();
+}
+
+UInventoryItemInstance *FInventoryList::AddEntry(UInventoryItemDefinition* ItemDef, int32 StackCount, bool& bOutNewEntry)
 {
 	UInventoryItemInstance* Result = nullptr;
+	bOutNewEntry = false;
 
 	check(ItemDef != nullptr);
 	check(OwnerComponent);
@@ -52,35 +60,46 @@ UInventoryItemInstance *FInventoryList::AddEntry(UInventoryItemDefinition* ItemD
 	AActor* OwningActor = OwnerComponent->GetOwner();
 	check(OwningActor->HasAuthority());
 
-	// Item is stackable - check to see if we already have items in the inv of the same class
-	// if (ItemDef->MaxStackCount > 1)
-	// {
-	// 	for (auto EntryIt = Entries.CreateIterator(); EntryIt; ++EntryIt)
-	// 	{
-	// 		FInventoryEntry& Entry = *EntryIt;
-	// 		// Don't care about MaxStackCount yet, as that's a display problem, not a functional one
-	// 		// All we care about here is IF it's stackable, as stackable items indicate they are all identical,
-	// 		//   so we don't really about preserving instance-data
-	// 		if (Entry.Instance->GetItemDef()->GetClass() == ItemDef->GetClass())
-	// 		{
-	// 			Result = Entry.Instance;
-	// 			Entry.StackCount += StackCount;
-
-	// 			// MarkArrayDirty();
-	// 			BroadcastChangeMessage(Entry.Instance, /*OldCount=*/Entry.StackCount - StackCount, /*NewCount=*/Entry.StackCount);
-	// 			break;
-	// 		}
-	// 	}
-	// }
-
-	// Either not stackable, or we didn't find any matches
-	if (Result == nullptr)
+	// Stackable items are identical, so they share one entry per definition, capped at MaxStackCount
+	if (IsStackable(ItemDef))
 	{
+		for (FInventoryEntry& Entry : Entries)
+		{
+			if (Entry.Instance && Entry.Instance->GetItemDef()->GetClass() == ItemDef->GetClass())
+			{
+				const int32 OldCount = Entry.StackCount;
+				Entry.StackCount = FMath::Clamp(OldCount + StackCount, OldCount, FMath::Max(OldCount, ItemDef->MaxStackCount));
+
+				// MarkArrayDirty();
+				if (Entry.StackCount != OldCount)
+				{
+					BroadcastChangeMessage(Entry.Instance, OldCount, Entry.StackCount);
+				}
+
+				return Entry.Instance;
+			}
+		}
+
+		StackCount = FMath::Min(StackCount, ItemDef->MaxStackCount);
+	}
+
+	if (StackCount > 0)
+	{
+		bOutNewEntry = true;
+
 		TSubclassOf<UInventoryItemInstance> InstanceType = UInventoryItemInstance::StaticClass();
 
 		FInventoryEntry& NewEntry = Entries.AddDefaulted_GetRef();
 		NewEntry.Instance = NewObject<UInventoryItemInstance>(OwnerComponent->GetOwner()); //@TODO: Using the actor instead of component as the outer due to UE-127172
 		NewEntry.Instance->SetItemDef(ItemDef);
+
+		// Ammunition doesn't keep its count on the entry: its refill fragment adds to a PawnCombatSet attribute that is
+		// clamped to the matching MaxAmmoStackCount, so measure that attribute around the fragments to see how much
+		// was really added.
+		const bool bIsAmmunition = ItemDef->IsA<UInventoryItemDefinition_Ammunition>();
+		const int32 AmmoBefore = bIsAmmunition
+			? UWeaponAmmunitionFunctionLibrary::GetAmmunitionStackCount(NewEntry.Instance)
+			: 0;
 
 		for (UInventoryItemFragment* Fragment : ItemDef->Fragments)
 		{
@@ -90,11 +109,19 @@ UInventoryItemInstance *FInventoryList::AddEntry(UInventoryItemDefinition* ItemD
 			}
 		}
 
+		const int32 AddedCount = bIsAmmunition
+			? UWeaponAmmunitionFunctionLibrary::GetAmmunitionStackCount(NewEntry.Instance) - AmmoBefore
+			: StackCount;
+
 		NewEntry.StackCount = StackCount;
 		Result = NewEntry.Instance;
 
 		// MarkItemDirty(NewEntry);
-		BroadcastChangeMessage(Result, /*OldCount=*/0, /*NewCount=*/StackCount);
+		// Only announce what actually changed, so a pickup at its max count doesn't show up in the inventory feed
+		if (AddedCount > 0)
+		{
+			BroadcastChangeMessage(Result, /*OldCount=*/0, /*NewCount=*/AddedCount);
+		}
 	}
 
 	return Result;
@@ -163,8 +190,11 @@ UInventoryItemInstance* UInventoryManagerComponent::AddItem(UInventoryItemDefini
 	UInventoryItemInstance* Result = nullptr;
 	if (ItemDefinition != nullptr)
 	{
-		Result = InventoryList.AddEntry(ItemDefinition, StackCount);
-		if (Result != nullptr)
+		bool bNewEntry = false;
+		Result = InventoryList.AddEntry(ItemDefinition, StackCount, bNewEntry);
+
+		// A merge into an existing stack isn't a new item: it's already replicated and already on the quickbar/belt
+		if (Result != nullptr && bNewEntry)
 		{
 			if (IsUsingRegisteredSubObjectList() && IsReadyForReplication())
 			{
@@ -274,6 +304,31 @@ int32 UInventoryManagerComponent::GetTotalItemCountByDefinition(TSubclassOf<UInv
 	}
 
 	return TotalCount;
+}
+
+int32 UInventoryManagerComponent::GetAddableStackCount(TSubclassOf<UInventoryItemDefinition> ItemDef, int32 StackCount) const
+{
+	if (ItemDef == nullptr || StackCount <= 0)
+	{
+		return 0;
+	}
+
+	const UInventoryItemDefinition* Def = GetDefault<UInventoryItemDefinition>(ItemDef);
+
+	if (const UInventoryItemDefinition_Ammunition* AmmoDef = Cast<UInventoryItemDefinition_Ammunition>(Def))
+	{
+		// The refill fragment adds the definition's StackCount in rounds, clamped to the reserve maximum
+		const int32 Room = UWeaponAmmunitionFunctionLibrary::GetAmmunitionRoom(GetOwner(), AmmoDef);
+		return FMath::Clamp(AmmoDef->StackCount, 0, Room);
+	}
+
+	if (IsStackable(Def))
+	{
+		const int32 Room = Def->MaxStackCount - GetTotalItemCountByDefinition(ItemDef);
+		return FMath::Clamp(StackCount, 0, Room);
+	}
+
+	return StackCount;
 }
 
 bool UInventoryManagerComponent::ConsumeItemsByDefinition(TSubclassOf<UInventoryItemDefinition> ItemDef, int32 NumToConsume)

@@ -86,6 +86,10 @@ void UGameplayAbility_Interact::TriggerInteraction()
 	if (AbilitySystem)
 	{
 		const FInteractionOption& InteractionOption = CurrentOptions[0];
+		if (InteractionOption.bBlocked)
+		{
+			return;
+		}
 
 		AActor* Instigator = GetAvatarActorFromActorInfo();
 		AActor* InteractableTargetActor = UInteractionStatics::GetActorFromInteractableTarget(InteractionOption.InteractableTarget);
