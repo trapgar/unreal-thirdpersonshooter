@@ -55,6 +55,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
 	UAnimMontage* AbilityFailedMontage;
 
+	// Animation Montage to play after each shot that leaves a round in the magazine, e.g. working a bolt-action's bolt.
+	// Played by UGameplayAbility_RangedWeapon_CycleAction, which blocks firing until it finishes.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
+	TObjectPtr<UAnimMontage> CycleActionMontage;
+
+	// Seconds into CycleActionMontage at which the action is open (e.g. the bolt is back). After the last round the
+	// montage plays to here, the reload plays, then the montage resumes from here to close the action.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation", meta=(ClampMin="0.0", Units="s"))
+	float CycleActionOpenTime = 0.0f;
+
 	// List of animation layers to apply to the pawn on equip
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
 	TArray<FAnimationLayerRule> LayerRules;

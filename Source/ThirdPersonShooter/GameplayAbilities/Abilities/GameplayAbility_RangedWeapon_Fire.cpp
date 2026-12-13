@@ -1,4 +1,5 @@
 #include "GameplayAbility_RangedWeapon_Fire.h"
+#include "AbilitySystemComponent.h"
 #include "Physics/CustomCollisionChannels.h"
 #include "Inventory/InventoryItemInstance.h"
 #include "Equipment/EquipmentManagerComponent.h"
@@ -100,6 +101,31 @@ void UGameplayAbility_RangedWeapon_Fire::ActivateAbility(const FGameplayAbilityS
 
 		UGameplayMessageSubsystem& MessageSystem = UGameplayMessageSubsystem::Get(this);
 		MessageSystem.BroadcastMessage(TAG_Gameplay_Message_Weapon_Fired, Message);
+
+		// Lets weapon follow-ups (e.g. UGameplayAbility_RangedWeapon_CycleAction) trigger off the shot. Sent while this
+		// activation's prediction window is still open, so a locally predicted follow-up is predicted along with it.
+		// EventMagnitude carries the rounds left in the magazine after this shot. The ammo cost is only applied on the
+		// server, so a remote client's count hasn't dropped yet; count this shot there. A predicted follow-up passes
+		// this payload to the server, so both sides decide from the same number.
+		if (UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo())
+		{
+			int32 RoundsLeft = 0;
+			if (const UInventoryItemInstance* Item = GetAssociatedItem())
+			{
+				RoundsLeft = Item->GetStatTagStackCount(TAG_Equipment_Weapon_Ammunition);
+				if (!ActorInfo->IsNetAuthority())
+				{
+					RoundsLeft -= 1;
+				}
+			}
+
+			FGameplayEventData Payload;
+			Payload.EventTag = ThirdPersonShooterGameplayTags::GameplayEvent_Weapon_Fired;
+			Payload.Instigator = GetAvatarActorFromActorInfo();
+			Payload.OptionalObject = RangedWeapon;
+			Payload.EventMagnitude = FMath::Max(RoundsLeft, 0);
+			ASC->HandleGameplayEvent(Payload.EventTag, &Payload);
+		}
 	}
 	else
 	{

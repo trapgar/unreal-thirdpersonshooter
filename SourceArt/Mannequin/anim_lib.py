@@ -200,14 +200,16 @@ def _qpow(q, t):
     return Quaternion(q.axis, ang * t)
 
 
-def build_upperbody(arm, src_action, base, montage_name, preview_name):
+def build_upperbody(arm, src_action, base, montage_name, preview_name, keep_loc=False):
     """Make the montage action that, after the UpperBody mask blends it over the start pose,
     gives src_action's upper body with the hips left to locomotion. Returns
     (montage_action, in_game_preview_action, max_extrapolated_angle_deg).
 
     The preview action is also the right source for a full-weight, local-space masked slot:
     pelvis and legs at the start pose, the hips' rotation spread up the spine (SPINE_SHARE).
-    Pass montage_name=None to build only that (montage_action is then None)."""
+    Pass montage_name=None to build only that (montage_action is then None).
+    keep_loc=True keeps src_action's bone translations for the masked-in bones (other than the
+    pelvis) instead of the start pose's, e.g. a counter-animated weapon_r."""
     bones = list(arm.data.bones)
     rest_q = {b.name: b.matrix_local.to_quaternion() for b in bones}
     w = {b.name: mask_weight(arm, b.name) for b in bones}
@@ -221,6 +223,7 @@ def build_upperbody(arm, src_action, base, montage_name, preview_name):
     for f in range(f0, f1 + 1):
         scn.frame_set(f); dg.update()
         q_t = {pb.name: pb.matrix.to_quaternion() for pb in arm.pose.bones}
+        l_t = {pb.name: pb.location.copy() for pb in arm.pose.bones}
         q_u, q_m = {}, {}
         for b in bones:
             n = b.name; qb = q_base[n]; wt = w[n]
@@ -245,7 +248,8 @@ def build_upperbody(arm, src_action, base, montage_name, preview_name):
             for b in bones:
                 if b.parent is None: lq = rest_q[b.name].inverted() @ q_cs[b.name]
                 else: lq = (q_cs[b.parent.name] @ rest_q[b.parent.name].inverted() @ rest_q[b.name]).inverted() @ q_cs[b.name]
-                loc[b.name] = (Vector(base[b.name]["loc"]), lq.normalized())
+                moved = keep_loc and b.name != "pelvis" and w[b.name] > 0.0
+                loc[b.name] = (l_t[b.name].copy() if moved else Vector(base[b.name]["loc"]), lq.normalized())
             return loc
         out_m.append(to_local(q_m)); out_u.append(to_local(q_u))
     preview = write_action(arm, preview_name, out_u, f0)

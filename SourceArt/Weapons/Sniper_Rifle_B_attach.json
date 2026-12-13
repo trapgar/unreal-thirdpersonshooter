@@ -1,0 +1,171 @@
+{
+ "export_ok": true,
+ "rifle_sockets": {
+  "MuzzleFlash": {
+   "bone": "Grip_Bone",
+   "loc": [
+    79.79849243164062,
+    0.0,
+    14.304351806640625
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "AmmoEject": {
+   "bone": "Grip_Bone",
+   "loc": [
+    15.417997360229492,
+    0.9978874325752258,
+    12.807830810546875
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "AmmoMesh": {
+   "bone": "Ammo",
+   "loc": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "Muzzle": {
+   "bone": "Grip_Bone",
+   "loc": [
+    79.798492,
+    0.0,
+    14.304352
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "b_marksman_components": [
+  {
+   "name": "Default__B_Marksman_C",
+   "class": "B_Marksman_C"
+  },
+  {
+   "name": "SkeletalMesh_GEN_VARIABLE",
+   "class": "SkeletalMeshComponent",
+   "loc": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "parent": null,
+   "socket": "None",
+   "mesh": null
+  },
+  {
+   "name": "Scope_GEN_VARIABLE",
+   "class": "ChildActorComponent",
+   "loc": [
+    -2.6645352591003753e-15,
+    12.0,
+    19.0
+   ],
+   "rot_pyr": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "parent": null,
+   "socket": "None"
+  }
+ ],
+ "b_attachment_scope_components": [
+  {
+   "name": "Default__B_Attachment_Scope_C",
+   "class": "B_Attachment_Scope_C"
+  },
+  {
+   "name": "StaticMesh_GEN_VARIABLE",
+   "class": "StaticMeshComponent",
+   "loc": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mesh": "/Game/FPS_Weapon_Bundle/Weapons/Meshes/Accessories/SM_Scope_25x56_X.SM_Scope_25x56_X"
+  },
+  {
+   "name": "Widget_GEN_VARIABLE",
+   "class": "WidgetComponent",
+   "loc": [
+    1.135440503825361,
+    9.907894447832424e-08,
+    8.42694403146993e-08
+   ],
+   "rot_pyr": [
+    0.0,
+    -180.0,
+    0.0
+   ],
+   "scale": [
+    0.0085,
+    0.0085,
+    0.0085
+   ]
+  },
+  {
+   "name": "Widget_GEN_VARIABLE",
+   "class": "WidgetComponent",
+   "loc": [
+    1.135440503825361,
+    9.907894447832424e-08,
+    8.42694403146993e-08
+   ],
+   "rot_pyr": [
+    0.0,
+    -180.0,
+    0.0
+   ],
+   "scale": [
+    0.0085,
+    0.0085,
+    0.0085
+   ]
+  }
+ ],
+ "scope_export_ok": true
+}
