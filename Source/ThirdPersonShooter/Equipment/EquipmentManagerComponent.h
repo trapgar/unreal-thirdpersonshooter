@@ -173,6 +173,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category=Equipment, BlueprintPure)
 	TArray<UEquipmentItemInstance*> GetEquipmentInstancesOfType(TSubclassOf<UEquipmentItemInstance> InstanceType) const;
 
+	/**
+	 * Hides or shows the actors of every equipped item that came from an inventory item (e.g. the held weapon).
+	 * Covers actors recorded on the equipment instance and on its source inventory item, since the cosmetic
+	 * fragments put them in either list. Equipment with no source inventory item is left alone.
+	 */
+	UFUNCTION(BlueprintCallable, Category=Equipment)
+	void SetHeldEquipmentHidden(bool bNewHidden);
+
 public:
 	virtual void UninitializeComponent() override;
 	virtual void ReadyForReplication() override;
