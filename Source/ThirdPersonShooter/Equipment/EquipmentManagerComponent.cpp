@@ -291,3 +291,35 @@ TArray<UEquipmentItemInstance*> UEquipmentManagerComponent::GetEquipmentInstance
 
 	return Results;
 }
+
+void UEquipmentManagerComponent::SetHeldEquipmentHidden(bool bNewHidden)
+{
+	for (const FEquipmentEntry& Entry : EquipmentList.Entries)
+	{
+		UEquipmentItemInstance* Instance = Entry.Instance;
+		if (!Instance)
+		{
+			continue;
+		}
+
+		UInventoryItemInstance* SourceItem = Instance->GetAssociatedItem();
+		if (!SourceItem)
+		{
+			continue;
+		}
+
+		TArray<AActor*> Actors = Instance->GetSpawnedActors();
+		for (AActor* Actor : SourceItem->GetSpawnedActors())
+		{
+			Actors.AddUnique(Actor);
+		}
+
+		for (AActor* Actor : Actors)
+		{
+			if (IsValid(Actor))
+			{
+				Actor->SetActorHiddenInGame(bNewHidden);
+			}
+		}
+	}
+}
