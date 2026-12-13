@@ -13,6 +13,8 @@
 
 #include "RangedWeaponItemInstance.generated.h"
 
+class USoundBase;
+
 
 THIRDPERSONSHOOTER_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_Equipment_Weapon_Ammunition);
 THIRDPERSONSHOOTER_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_Equipment_Weapon_MagazineSize);
@@ -59,9 +61,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="HUD")
 	TSubclassOf<UWeaponReticleWidgetBase> ReticleWidgetClass;
 
-	// The sound to play when the weapon is fired
-	// UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Audio")
-	// USoundBase* SoundToPlayOnFire = nullptr;
+	// The sound to play when the weapon is fired. GCN_Weapon_Fired reads it from the cue's source object
+	// (the firing weapon instance) and falls back to the default rifle shot when it is not set.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Audio")
+	TObjectPtr<USoundBase> SoundToPlayOnFire = nullptr;
 
 	// The sound to play when the weapon magazine is spent
 	// @TODO: this may already be set by an AnimMontage notify
