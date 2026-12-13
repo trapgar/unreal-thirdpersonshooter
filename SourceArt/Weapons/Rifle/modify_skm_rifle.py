@@ -1,0 +1,642 @@
+"""Modify the direct SKM_Rifle export into SKM_Rifle_Blaster.
+
+Run inside Blender (unit scale 0.01). It re-imports SKM_Rifle.fbx into an empty scene each time, so it is repeatable:
+
+    exec(open(r"E:/source/repos/.unreal/ThirdPersonShooter5_8/SourceArt/Weapons/Rifle/modify_skm_rifle.py").read())
+    export()   # writes SKM_Rifle_Blaster.blend / .fbx
+
+Edits, all in rig space (cm; x forward, y left, z up; origin = Grip bone):
+  1. stock cut off at x = CUT_X; the open ends filled, and a round tube stub on the barrel axis closes the back, so the
+     rear reads as the barrel running through the gun
+  2. the upper casing (receiver shell + rail + sights + bolt/ejection parts) lowered so it is centred on the barrel axis;
+     its top ends up CASING_TOP_ABOVE_AXIS above the barrel axis; it is then cut back to just in front of the rail
+     (CASING_FRONT_GAP past its end connector) and capped, leaving the barrel exposed in front of it
+  3. the original square-ended barrel replaced by a round one (BARREL_R, narrower than the casing so the casing wraps
+     it) running from inside the casing to MUZZLE_X, rounded muzzle
+  4. magazine and its receptor (the old well lip + release button) turned 90 degrees to stick out horizontally from
+     the LEFT side (+y) at barrel height
+  5. folding-stock hinge plates on both sides of the underbarrel, pivot boss just past the end of the barrel
+
+Bones are untouched (names, hierarchy, rest pose). The magazine stays 100% on the Magazine bone and the new barrel is
+100% on the Barrel bone. Moved parts keep their bones, so sockets that sit on moved geometry need updating in UE:
+the Muzzle socket (Barrel bone) and AimSocket (Grip bone); export() prints the new values.
+"""
+import bpy, bmesh, math
+from mathutils import Matrix, Vector
+from mathutils.kdtree import KDTree
+
+DIR = r"E:/source/repos/.unreal/ThirdPersonShooter5_8/SourceArt/Weapons/Rifle/"
+CUT_X = -9.6                    # rear end of the receiver
+AXIS_Z = 8.95                   # barrel axis height (Bolt/Barrel bones sit at z 8.93)
+BARREL_R = 2.4                  # barrel outer radius: inside the casing's 2.59 half width, so the casing wraps it
+CASING_X1 = 38.52               # original front face of the casing (= Barrel bone x)
+MUZZLE_X = CASING_X1 + 5.08     # muzzle end, 2 in in front of the original casing front
+CASING_FRONT_GAP = 0.45         # casing is cut this far in front of the rail's end connector
+
+CASING_TOP_ABOVE_AXIS = 3.0     # casing top height above the barrel axis (casing centred on the axis)
+REAR_LEN = 2.2                  # how far the round tube stub sticks out behind the casing
+RAIL_PERIOD = 6 * 0.6177        # rail repeat: six teeth (0.6177 cm each) ~ one side slot (3.698)
+RAIL_REPEATS = 5                # repeats cut out of the middle; puts the rail's end connector at the magazine's front
+RAIL_CUT_X = 8.54               # rear cut, on a tooth crest between two side slots (the front cut lands on a crest too)
+PORT_CLEAR = 2.54              # plain barrel left at each end of the exposed barrel (1 in)
+PORT_R = 0.42                  # port hole radius
+PORT_PITCH = 1.55              # spacing between ports along a row
+PORT_ANGLES = (-18, 18, 54, 90, 126, 162, 198)  # rows, degrees around the barrel from +y (left) over the top (90)
+PORT_DEPTH_R = 1.25            # blind holes go down to this radius
+PORT_SEG = 72                  # barrel segments around
+PORT_RING_STEP = 0.4           # ring spacing along the exposed barrel
+PORT_HOLE_SEG = 16             # segments around each hole
+SCOPE_X0 = -0.8                # scope rear (eyepiece) end
+SCOPE_LEN = 11.5               # scope length; the objective bell faces the muzzle
+SCOPE_AXIS_Z = 16.0            # scope axis height (rail top is 13.99)
+METAL_SLOT = "M_Blaster_Metal"  # material slot for every part this script adds
+FRONT_SIGHT_X0 = 30.0          # parts of the front sight in front of this that stand above the rail are cut flush
+MAG_TOP_Z = 1.1                # top of the magazine where it entered the old (bottom) well
+
+
+# ---------------------------------------------------------------- fresh import
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o)
+for coll in (bpy.data.meshes, bpy.data.armatures, bpy.data.materials, bpy.data.actions, bpy.data.images, bpy.data.cameras,
+             bpy.data.lights):
+    for d in list(coll):
+        coll.remove(d)
+sc = bpy.context.scene
+sc.unit_settings.system, sc.unit_settings.scale_length, sc.render.fps = "METRIC", 0.01, 30
+bpy.ops.import_scene.fbx(filepath=DIR + "SKM_Rifle.fbx", global_scale=1.0, automatic_bone_orientation=False, use_anim=False)
+ARM = bpy.data.objects["Root"]
+OB = next(o for o in bpy.data.objects if o.type == "MESH")
+OB.name = OB.data.name = "SKM_Rifle_Blaster"
+wrapper = ARM.parent
+if wrapper and wrapper.type == "EMPTY":  # drop the FBX wrapper empty, keep the armature where it is
+    mw = ARM.matrix_world.copy()
+    ARM.parent = None
+    ARM.matrix_world = mw
+    bpy.data.objects.remove(wrapper)
+
+TO_RIG = ARM.matrix_world.inverted() @ OB.matrix_world
+bm = bmesh.new()
+bm.from_mesh(OB.data)
+bm.transform(TO_RIG)
+deform = bm.verts.layers.deform.verify()
+uvl = bm.loops.layers.uv.active
+gidx = {g.name: g.index for g in OB.vertex_groups}
+G_GRIP, G_MAG, G_BARREL, G_TRIG = gidx["Grip"], gidx["Magazine"], gidx["Barrel"], gidx["Trigger"]
+report = {}
+
+# UV source: every original vertex's position and one of its UVs, for texturing the new parts
+uv_src = [(v.co.copy(), v.link_loops[0][uvl].uv.copy()) for v in bm.verts if v.link_loops]
+
+
+def islands(verts):
+    seen, out = set(), []
+    for v in verts:
+        if v in seen:
+            continue
+        st, comp = [v], []
+        seen.add(v)
+        while st:
+            a = st.pop()
+            comp.append(a)
+            for e in a.link_edges:
+                b = e.other_vert(a)
+                if b not in seen:
+                    seen.add(b)
+                    st.append(b)
+        out.append(comp)
+    return out
+
+
+def bone_of(v):
+    d = v[deform]
+    return max(d.items(), key=lambda kv: kv[1])[0] if d else None
+
+
+def bounds(vs):
+    return (Vector([min(v.co[i] for v in vs) for i in range(3)]), Vector([max(v.co[i] for v in vs) for i in range(3)]))
+
+
+def lathe(prof, bone, seg=40, axis_z=AXIS_Z, sharp_deg=35, target=None):
+    """Surface of revolution about the x-parallel axis at (y 0, z axis_z); prof = [(x, r)], r == 0 closes to a pole.
+    Built into bm, or into target (another bmesh) when given."""
+    bm_ = target if target is not None else bm
+    dl = bm_.verts.layers.deform.verify()
+    rings = []
+    for x, r in prof:
+        if r <= 1e-6:
+            rings.append([bm_.verts.new((x, 0.0, axis_z))])
+        else:
+            rings.append([bm_.verts.new((x, r * math.cos(2 * math.pi * i / seg), axis_z + r * math.sin(2 * math.pi * i / seg)))
+                          for i in range(seg)])
+    faces = []
+    for a, b in zip(rings, rings[1:]):
+        for i in range(seg):
+            j = (i + 1) % seg
+            if len(a) == 1:
+                faces.append(bm_.faces.new((a[0], b[j], b[i])))
+            elif len(b) == 1:
+                faces.append(bm_.faces.new((a[i], a[j], b[0])))
+            else:
+                faces.append(bm_.faces.new((a[i], a[j], b[j], b[i])))
+    verts = [v for r in rings for v in r]
+    for v in verts:
+        v[dl][bone] = 1.0
+    bmesh.ops.recalc_face_normals(bm_, faces=faces)
+    for f in faces:
+        f.smooth = True
+        f.normal_update()
+    for e in {e for f in faces for e in f.edges}:  # crease the steps, keep the tube smooth
+        if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(sharp_deg):
+            e.smooth = False
+    return faces
+
+
+new_faces = []      # everything this script adds, textured afterwards from the nearest original surface
+
+# ---------------------------------------------------------------- 1. cut the stock, fill the open ends
+bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(CUT_X, 0, 0), plane_no=(-1, 0, 0),
+                       clear_outer=True)
+cut_edges = [e for e in bm.edges if e.is_boundary and all(abs(v.co.x - CUT_X) < 1e-3 for v in e.verts)]
+
+
+def chains(edges):
+    """Group edges into vertex chains (closed loops, or open runs whose ends get joined by the fill face)."""
+    left, out = set(edges), []
+    while left:
+        e = left.pop()
+        chain = list(e.verts)
+        for end in (1, 0):
+            while True:
+                tip = chain[-1] if end else chain[0]
+                nxt = next((f for f in tip.link_edges if f in left), None)
+                if not nxt:
+                    break
+                left.discard(nxt)
+                o = nxt.other_vert(tip)
+                if o in chain:
+                    break
+                chain.append(o) if end else chain.insert(0, o)
+        out.append(chain)
+    return out
+
+
+fills = []
+for ch in chains(cut_edges):
+    if len(ch) >= 3:
+        try:
+            fills.append(bm.faces.new(ch))
+        except ValueError:
+            pass
+fills = bmesh.ops.triangulate(bm, faces=fills, quad_method="BEAUTY", ngon_method="BEAUTY")["faces"]
+report["rear fills"] = len(fills)
+
+# ---------------------------------------------------------------- 2. remove the old barrel (square cap and all)
+old_barrel = set()
+for comp in islands(bm.verts):
+    lo, hi = bounds(comp)
+    if any(bone_of(v) == G_BARREL for v in comp) or (lo.x > CASING_X1 + 0.02 and hi.z > 6.35):
+        old_barrel.update(comp)
+report["old barrel verts removed"] = len(old_barrel)
+bmesh.ops.delete(bm, geom=list(old_barrel), context="VERTS")
+
+# ---------------------------------------------------------------- 3. lower the upper casing onto the barrel axis
+comps = islands(bm.verts)
+casing = max((c for c in comps if bone_of(c[0]) == G_GRIP), key=lambda c: (bounds(c)[1].x - bounds(c)[0].x) *
+             (bounds(c)[1].z - bounds(c)[0].z) if bounds(c)[0].z > 6.0 else 0)
+clo, chi = bounds(casing)
+drop = chi.z - (AXIS_Z + CASING_TOP_ABOVE_AXIS)
+upper = [v for c in comps if bounds(c)[0].z >= clo.z - 0.15 and bounds(c)[1].x <= CASING_X1 + 0.1
+         and not any(bone_of(v) in (G_MAG, G_TRIG) for v in c) for v in c]
+for v in upper:
+    v.co.z -= drop
+report["casing"] = f"z {clo.z:.2f}..{chi.z:.2f} lowered {drop:.2f} ({len(upper)} verts incl. rail, sights, bolt, cover)"
+
+# ---------------------------------------------------------------- 3b. take the front sight down to the rail
+# On top of the casing sit the rail (two side strips, the toothed top strip ending at x 34.2, and a smooth end piece
+# running to x 38.1) and the two sights. The front sight's tower (x 30.6..35.2) stands up to z ~16 above the rail's
+# top: every part of it in front of FRONT_SIGHT_X0 is sliced flush at the rail top and capped, so the full rail and
+# its smooth end stay. The rear sight (x 1..2) is left alone.
+casing_top = chi.z - drop
+on_top = [c for c in islands(bm.verts) if bounds(c)[0].z >= casing_top - 0.06 and bone_of(c[0]) == G_GRIP]
+rail_top = bounds(max(on_top, key=lambda c: bounds(c)[1].x - bounds(c)[0].x if bounds(c)[1].z - bounds(c)[0].z < 1.2
+                      else 0))[1].z  # the long, flat toothed strip
+cut, gone = 0, 0
+for c in on_top:
+    lo, hi = bounds(c)
+    if lo.x < FRONT_SIGHT_X0 or hi.z <= rail_top + 0.02:
+        continue
+    if lo.z >= rail_top - 0.02:
+        gone += len(c)
+        bmesh.ops.delete(bm, geom=c, context="VERTS")
+        continue
+    es = list({e for v in c for e in v.link_edges})
+    fs = list({f for v in c for f in v.link_faces})
+    bmesh.ops.bisect_plane(bm, geom=c + es + fs, plane_co=(0, 0, rail_top), plane_no=(0, 0, 1), clear_outer=True)
+    cut += 1
+sight_edges = [e for e in bm.edges if e.is_boundary and all(abs(v.co.z - rail_top) < 1e-3 and v.co.x >= FRONT_SIGHT_X0
+                                                            for v in e.verts)]
+sight_caps = []
+for ch in chains(sight_edges):
+    if len(ch) >= 3:
+        try:
+            sight_caps.append(bm.faces.new(ch))
+        except ValueError:
+            pass
+sight_caps = bmesh.ops.triangulate(bm, faces=sight_caps, quad_method="BEAUTY", ngon_method="BEAUTY")["faces"]
+new_faces += sight_caps
+report["front sight"] = (f"sliced flush with the rail top (z {rail_top:.2f}): {gone} verts removed, {cut} parts cut, "
+                         f"{len(sight_caps)} cap tris")
+
+# ---------------------------------------------------------------- 3c. shorten the rail from the middle
+# The rail repeats every RAIL_PERIOD (one side slot + six teeth). RAIL_REPEATS whole repeats are cut out between
+# RAIL_CUT_X and RAIL_CUT_X + span (both cuts fall between slots), everything on top of the casing in front of the cut
+# (the rest of the rail, its end connector and the front sight mount) slides back by span, and the seam is welded.
+# The rear end, with the rear sight, stays where it is.
+span = RAIL_REPEATS * RAIL_PERIOD
+ca, cb = RAIL_CUT_X, RAIL_CUT_X + span
+on_top = [c for c in islands(bm.verts) if bounds(c)[0].z >= casing_top - 0.06 and bone_of(c[0]) == G_GRIP
+          and bounds(c)[1].x > ca] if RAIL_REPEATS > 0 else []
+top_verts = [v for c in on_top for v in c]
+for plane in (ca, cb):
+    vs = [v for v in top_verts if v.is_valid]
+    es = list({e for v in vs for e in v.link_edges})
+    fs = list({f for v in vs for f in v.link_faces})
+    res = bmesh.ops.bisect_plane(bm, geom=vs + es + fs, plane_co=(plane, 0, 0), plane_no=(1, 0, 0))
+    top_verts = list({v for v in vs if v.is_valid} | {g for g in res["geom"] if isinstance(g, bmesh.types.BMVert)})
+eps = 1e-4
+middle = [v for v in top_verts if ca + eps < v.co.x < cb - eps]
+bmesh.ops.delete(bm, geom=middle, context="VERTS")
+front = [v for v in top_verts if v.is_valid and v.co.x >= cb - eps]
+for v in front:
+    v.co.x -= span
+seam = [v for v in top_verts if v.is_valid and abs(v.co.x - ca) < 1e-3]
+welded = len(seam)
+bmesh.ops.remove_doubles(bm, verts=seam, dist=0.03)
+welded -= len([v for v in seam if v.is_valid])
+rail_end = max((v.co.x for v in front if v.is_valid), default=float("nan"))
+report["rail"] = (f"cut {RAIL_REPEATS} repeats ({span:.2f} cm) from x {ca}..{cb:.2f}; {len(middle)} verts removed, "
+                  f"{welded} seam verts welded; rail now ends at x {rail_end:.2f}")
+
+# ---------------------------------------------------------------- 3d. cut the casing back to just in front of the rail
+# The casing (and everything lowered with it: bolt, inner shell pieces) is cut at casing_front, with the open ends
+# filled; the plate below then closes the face and the barrel runs out of it. The underbarrel is not touched.
+rail_end_x = rail_end if rail_end == rail_end else CASING_X1 - 1.0  # nan-safe: no rail cut -> keep the long casing
+casing_front = min(rail_end_x + CASING_FRONT_GAP, CASING_X1)
+upper_set = {v for v in upper if v.is_valid}
+to_cut = [c for c in islands(bm.verts) if c[0] in upper_set and bounds(c)[1].x > casing_front]
+cut_n = 0
+for c in to_cut:
+    es = list({e for v in c for e in v.link_edges})
+    fs = list({f for v in c for f in v.link_faces})
+    bmesh.ops.bisect_plane(bm, geom=c + es + fs, plane_co=(casing_front, 0, 0), plane_no=(1, 0, 0), clear_outer=True)
+    cut_n += 1
+upper = [v for v in upper if v.is_valid]
+front_edges = [e for e in bm.edges if e.is_boundary and all(abs(v.co.x - casing_front) < 1e-3 for v in e.verts)]
+front_cut_verts = {v for e in front_edges for v in e.verts}
+front_fills = []
+for ch in chains(front_edges):
+    if len(ch) >= 3:
+        try:
+            front_fills.append(bm.faces.new(ch))
+        except ValueError:
+            pass
+front_fills = bmesh.ops.triangulate(bm, faces=front_fills, quad_method="BEAUTY", ngon_method="BEAUTY")["faces"]
+new_faces += front_fills
+report["casing front"] = f"cut back to x {casing_front:.2f} ({cut_n} parts cut, {len(front_fills)} fill tris)"
+
+# the casing's front was an open rectangle sized for the old square barrel: close it with a plate over its outline
+def hull2d(pts):
+    pts = sorted(set(pts))
+
+    def half(seq):
+        out = []
+        for p in seq:
+            while len(out) >= 2 and ((out[-1][0] - out[-2][0]) * (p[1] - out[-2][1])
+                                     - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0])) <= 0:
+                out.pop()
+            out.append(p)
+        return out
+    return half(pts)[:-1] + half(list(reversed(pts)))[:-1]
+
+
+front_pts = [(round(v.co.y, 3), round(v.co.z, 3)) for v in front_cut_verts if v.is_valid
+             and v.co.z > AXIS_Z - CASING_TOP_ABOVE_AXIS - 0.2]
+outline = hull2d(front_pts)
+pf = [bm.verts.new((casing_front - 0.4, y, z)) for y, z in outline]
+pb_ = [bm.verts.new((casing_front + 0.06, y, z)) for y, z in outline]
+plate = [bm.faces.new(pf[::-1]), bm.faces.new(pb_)]
+n = len(outline)
+plate += [bm.faces.new((pf[i], pf[(i + 1) % n], pb_[(i + 1) % n], pb_[i])) for i in range(n)]
+for v in pf + pb_:
+    v[deform][G_GRIP] = 1.0
+bmesh.ops.recalc_face_normals(bm, faces=plate)
+new_faces += plate
+report["casing front plate"] = f"{n}-point outline"
+
+# ---------------------------------------------------------------- 4. new round barrel, 2 in out of the casing, rounded muzzle
+x0, x1 = casing_front - 1.0, MUZZLE_X
+R = BARREL_R
+# The exposed tube (casing_front .. muzzle lip) gets extra rings so the port cuts stay small and shade cleanly.
+tube_x = [x0, casing_front + 0.2]
+while tube_x[-1] + PORT_RING_STEP < x1 - 1.3:
+    tube_x.append(tube_x[-1] + PORT_RING_STEP)
+prof = [(x0, 0.0)] + [(x, R) for x in tube_x] + [
+    (x1 - 1.25, R), (x1 - 1.1, R + 0.15), (x1 - 0.55, R + 0.15),
+    (x1 - 0.28, R + 0.08), (x1 - 0.1, R - 0.12), (x1, R - 0.45), (x1, 1.35), (x1 - 0.15, 1.12),
+    (x1 - 0.15, 1.0), (x1 - 1.6, 1.0), (x1 - 1.6, 0.0)]
+tb = bmesh.new()
+lathe(prof, G_BARREL, seg=PORT_SEG, sharp_deg=50, target=tb)
+
+# ---------------------------------------------------------------- 4b. heat/gas ports drilled into the barrel
+# Staggered rows of blind round holes over the upper two thirds of the exposed barrel (the underbarrel hides the rest
+# half), keeping PORT_CLEAR (1 in) plain at both ends: behind the first port is the casing face, in front of the
+# last is the muzzle. Drilled with an exact boolean on a temporary object, then copied into bm as Barrel geometry.
+px0, px1 = casing_front + PORT_CLEAR + PORT_R, x1 - PORT_CLEAR - PORT_R
+n_cols = int((px1 - px0) / PORT_PITCH) + 1
+pitch = (px1 - px0) / (n_cols - 1)
+cut = bmesh.new()
+ports = 0
+for ri, ang in enumerate(PORT_ANGLES):
+    a = math.radians(ang)
+    d = Vector((0.0, math.cos(a), math.sin(a)))
+    rot = d.to_track_quat("Z", "X").to_matrix().to_4x4()
+    cols = [px0 + i * pitch for i in range(n_cols)]
+    if round((ang - 18) / 36) % 2:  # stagger alternate rows by half a pitch (the 18 deg row is unstaggered)
+        cols = [c + pitch / 2 for c in cols[:-1]]
+    for cx in cols:
+        centre = Vector((cx, 0.0, AXIS_Z)) + d * ((PORT_DEPTH_R + R + 0.5) / 2)
+        bmesh.ops.create_cone(cut, cap_ends=True, segments=PORT_HOLE_SEG, radius1=PORT_R, radius2=PORT_R,
+                              depth=R + 0.5 - PORT_DEPTH_R, matrix=Matrix.Translation(centre) @ rot)
+        ports += 1
+me_b = bpy.data.meshes.new("_tmp_barrel"); tb.to_mesh(me_b); tb.free()
+me_c = bpy.data.meshes.new("_tmp_ports"); cut.to_mesh(me_c); cut.free()
+ob_b = bpy.data.objects.new("_tmp_barrel", me_b); ob_c = bpy.data.objects.new("_tmp_ports", me_c)
+for o in (ob_b, ob_c):
+    sc.collection.objects.link(o)
+mod = ob_b.modifiers.new("ports", "BOOLEAN"); mod.operation = "DIFFERENCE"; mod.solver = "EXACT"; mod.object = ob_c
+dg = bpy.context.evaluated_depsgraph_get()
+em = ob_b.evaluated_get(dg).to_mesh()
+bvs = [bm.verts.new(v.co) for v in em.vertices]
+for v in bvs:
+    v[deform][G_BARREL] = 1.0
+bar = []
+for p_ in em.polygons:
+    try:
+        f = bm.faces.new([bvs[i] for i in p_.vertices])
+    except ValueError:
+        continue
+    f.smooth = True
+    bar.append(f)
+ob_b.evaluated_get(dg).to_mesh_clear()
+for o, m in ((ob_b, me_b), (ob_c, me_c)):
+    bpy.data.objects.remove(o); bpy.data.meshes.remove(m)
+bmesh.ops.recalc_face_normals(bm, faces=bar)
+for f in bar:
+    f.normal_update()
+for e in {e for f in bar for e in f.edges}:
+    if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(50):
+        e.smooth = False
+new_faces += bar
+report["ports"] = (f"{ports} ports (r {PORT_R}, {len(PORT_ANGLES)} rows x ~{n_cols}) on x {px0 - PORT_R:.2f}..{px1 + PORT_R:.2f}; "
+                   f"barrel exposed x {casing_front:.2f}..{x1:.2f}")
+
+# ---------------------------------------------------------------- 5. rear: round tube stub continuing the barrel axis
+rx0, rx1 = CUT_X + 2.0, CUT_X - REAR_LEN
+rear = lathe([(rx0, 0.0), (rx0, R), (rx1 + 0.9, R), (rx1 + 0.75, R + 0.15), (rx1 + 0.35, R + 0.15),
+              (rx1 + 0.1, R - 0.25), (rx1, R - 0.9), (rx1, 0.0)], G_GRIP, sharp_deg=50)
+new_faces += rear
+
+# ---------------------------------------------------------------- 6. magazine: horizontal, out of the left side, at barrel height
+mag = [v for v in bm.verts if bone_of(v) == G_MAG]
+# the source mesh skins the magazine's floor-plate rivet (49 verts, z ~ -10) to Grip; it belongs to the magazine
+strays = [v for comp in islands(bm.verts)
+          if all(10.4 < v.co.x < 18.9 and v.co.z < -1.5 and abs(v.co.y) < 1.4 for v in comp)
+          and any(bone_of(v) != G_MAG for v in comp) for v in comp]
+for v in strays:
+    v[deform].clear()
+    v[deform][G_MAG] = 1.0
+mag += [v for v in strays if v not in set(mag)]
+
+# the magazine receptor: the well lip that hung under the lower receiver (walls at x 10..18.7, z 0..1.4) and the
+# magazine release button at its front. It moves with the magazine, so it now sits on the left casing wall.
+receptor = [v for comp in islands(bm.verts)
+            if bone_of(comp[0]) == G_GRIP and all(9.9 < v.co.x < 18.7 and v.co.z < 1.45 and abs(v.co.y) < 1.35
+                                                 for v in comp) for v in comp]
+RECEPTOR_TOP_Z = max(v.co.z for v in receptor)
+wall_y = max(v.co.y for v in casing if v.is_valid)
+# place the receptor's mouth (its old top edge) on the casing wall; the magazine keeps its seat inside the receptor
+mag_in_y = wall_y - 0.1 + (RECEPTOR_TOP_Z - MAG_TOP_Z)
+xc = sum(v.co.x for v in mag) / len(mag)
+xf = (Matrix.Translation((xc, mag_in_y, AXIS_Z)) @ Matrix.Rotation(math.radians(90), 4, "X")  # -z (down) -> +y (left)
+      @ Matrix.Translation((-xc, 0.0, -MAG_TOP_Z)))
+bmesh.ops.transform(bm, matrix=xf, verts=mag + receptor)
+mlo, mhi = bounds(mag)
+rlo, rhi = bounds(receptor)
+report["magazine"] = f"{len(mag)} verts (re-skinned {len(strays)}), x {mlo.x:.1f}..{mhi.x:.1f} y {mlo.y:.1f}..{mhi.y:.1f} z {mlo.z:.1f}..{mhi.z:.1f}"
+report["receptor"] = f"{len(receptor)} verts, now y {rlo.y:.2f}..{rhi.y:.2f} z {rlo.z:.2f}..{rhi.z:.2f} (casing wall y {wall_y:.2f})"
+
+
+# ---------------------------------------------------------------- 7. folding-stock hinge under the barrel
+def slab(pts_xz, y0, y1, bone, bevel=0.0, cuts=()):
+    """Polygon in the XZ plane extruded across y0..y1; `cuts` adds edge loops at those x (so the plate can bend there)."""
+    a = [bm.verts.new((x, y0, z)) for x, z in pts_xz]
+    b = [bm.verts.new((x, y1, z)) for x, z in pts_xz]
+    faces = [bm.faces.new(a), bm.faces.new(list(reversed(b)))]
+    k = len(pts_xz)
+    faces += [bm.faces.new((a[i], a[(i + 1) % k], b[(i + 1) % k], b[i])) for i in range(k)]
+    for v in a + b:
+        v[deform][bone] = 1.0
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+    if bevel:
+        res = bmesh.ops.bevel(bm, geom=[e for f in faces[:2] for e in f.edges], offset=bevel, segments=2,
+                              affect="EDGES", profile=0.5, clamp_overlap=True)
+        faces = [f for f in faces if f.is_valid] + res["faces"]
+    for cx in cuts:
+        vs = {v for f in faces if f.is_valid for v in f.verts}
+        es = {e for f in faces if f.is_valid for e in f.edges}
+        res = bmesh.ops.bisect_plane(bm, geom=list(vs) + list(es) + [f for f in faces if f.is_valid],
+                                     plane_co=(cx, 0, 0), plane_no=(1, 0, 0))
+        faces = list({f for g in res["geom"] if isinstance(g, bmesh.types.BMFace) for f in [g]} |
+                     {f for f in faces if f.is_valid})
+    caps = [f for f in faces if f.is_valid and len(f.verts) > 4]
+    faces = [f for f in faces if f.is_valid and f not in caps]
+    faces += bmesh.ops.triangulate(bm, faces=caps, quad_method="BEAUTY", ngon_method="BEAUTY")["faces"]
+    return faces
+
+
+def cyl_y(cx, cz, r, y0, y1, bone, seg=20):
+    """Cylinder along y (pins and screw heads)."""
+    a = [bm.verts.new((cx + r * math.cos(2 * math.pi * i / seg), y0, cz + r * math.sin(2 * math.pi * i / seg))) for i in range(seg)]
+    b = [bm.verts.new((v.co.x, y1, v.co.z)) for v in a]
+    faces = [bm.faces.new(a), bm.faces.new(list(reversed(b)))]
+    faces += [bm.faces.new((a[i], a[(i + 1) % seg], b[(i + 1) % seg], b[i])) for i in range(seg)]
+    for v in a + b:
+        v[deform][bone] = 1.0
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+    for f in faces[2:]:
+        f.smooth = True
+    return faces
+
+
+ub = [v for c in islands(bm.verts) if bone_of(c[0]) == G_GRIP for v in c
+      if 16.0 < v.co.x <= CASING_X1 + 0.05 and v.co.z < 6.8 and abs(v.co.y) < 2.6]
+ub_y = max(v.co.y for v in ub)                       # underbarrel side wall
+barrel_end = x1
+pc = Vector((barrel_end + 0.55, 0, 4.55))            # pivot boss centre, just past the barrel's bottom end
+pr = 1.15
+arc = [(pc.x + pr * math.cos(math.radians(a)), pc.z + pr * math.sin(math.radians(a))) for a in range(90, -91, -15)]
+hinge_pts = ([(30.8, 5.45), (pc.x - 0.6, pc.z + pr)] + arc[1:] +
+             [(39.6, 3.45), (38.7, 3.4), (38.7, 3.95), (37.6, 3.95), (37.6, 3.3), (33.2, 3.55), (31.2, 4.05),
+              (30.4, 4.6), (30.45, 5.15)])
+# The rear half lies flat along the underbarrel; from HINGE_BEND_X (just in front of the notch and the underbarrel's
+# end, so nothing clips) the front half bends up HINGE_ANGLE over a short smooth zone, and toes in so the two outer
+# ends sit HINGE_TOE closer to the centre line than the inner ends.
+HINGE_BEND_X = 38.75
+HINGE_ANGLE = math.radians(20)
+HINGE_UP = 1                 # 1: the front half bends up towards the barrel, -1: down
+HINGE_BEND_LEN = 1.6
+HINGE_TOE = 0.35
+HINGE_BEND_Z = 4.55          # neutral line of the bend (mid height of the plate)
+bend_cuts = [HINGE_BEND_X + HINGE_BEND_LEN * k / 5 for k in range(6)]
+hinge_by_side = {1: [], -1: []}
+for s in (1, -1):
+    y0, y1 = sorted((s * (ub_y + 0.05), s * (ub_y + 0.5)))
+    hinge_by_side[s] += slab(hinge_pts, y0, y1, G_GRIP, bevel=0.12, cuts=bend_cuts)
+    yo = s * (ub_y + 0.5)
+    for (hx, hz, hr) in ((pc.x, pc.z, 0.62), (33.4, 4.6, 0.34)):  # pivot screw head and the rear screw
+        hy0, hy1 = sorted((yo - s * 0.05, yo + s * 0.32))
+        hinge_by_side[s] += cyl_y(hx, hz, hr, hy0, hy1, G_GRIP)
+pin = cyl_y(pc.x, pc.z, 0.42, -(ub_y + 0.1), ub_y + 0.1, G_GRIP)  # pivot pin between the plates
+
+
+def bend(p, side):
+    """Bend the point about the y axis past HINGE_BEND_X (up for HINGE_UP=1, down for -1), toeing in towards the front."""
+    s = p.x - HINGE_BEND_X
+    if s <= 0:
+        return p
+    h = p.z - HINGE_BEND_Z
+    rho = HINGE_BEND_LEN / HINGE_ANGLE
+    phi = min(s, HINGE_BEND_LEN) / rho
+    k = HINGE_UP
+    x = HINGE_BEND_X + (rho - k * h) * math.sin(phi)            # arc around a centre above (up) or below (down)
+    z = HINGE_BEND_Z + k * rho - k * (rho - k * h) * math.cos(phi)
+    if s > HINGE_BEND_LEN:  # straight beyond the bend zone
+        d = s - HINGE_BEND_LEN
+        x += d * math.cos(HINGE_ANGLE)
+        z += k * d * math.sin(HINGE_ANGLE)
+    front_len = (pc.x + pr) - HINGE_BEND_X
+    y = p.y - side * HINGE_TOE * min(s / front_len, 1.0)
+    return Vector((x, y, z))
+
+
+for s, faces in hinge_by_side.items():
+    for v in {v for f in faces for v in f.verts}:
+        v.co = bend(v.co, s)
+for v in {v for f in pin for v in f.verts}:
+    v.co = bend(v.co, 1 if v.co.y > 0 else -1)
+hinge = hinge_by_side[1] + hinge_by_side[-1] + pin
+for f in hinge:
+    f.normal_update()
+new_faces += hinge
+hinge_v = {v for f in hinge for v in f.verts}
+report["hinge clipping barrel (verts)"] = sum(1 for v in hinge_v if x0 <= v.co.x <= x1 + 0.05
+                                              and math.hypot(v.co.y, v.co.z - AXIS_Z) < BARREL_R + 0.16)
+tip = bend(Vector((pc.x + pr, ub_y + 0.05, pc.z)), 1)
+report["hinge"] = (f"plates at |y| {ub_y + 0.05:.2f}..{ub_y + 0.5:.2f} from x 30.4; bends {math.degrees(HINGE_ANGLE):.0f} deg "
+                   f"{'up' if HINGE_UP > 0 else 'down'} "
+                   f"from x {HINGE_BEND_X}; front tip now x {tip.x:.2f} z {tip.z:.2f}, inner |y| {tip.y:.2f}")
+new_faces = [f for f in set(new_faces) if f.is_valid]
+
+# ---------------------------------------------------------------- 8. rear sight -> small scope
+# The flip-up rear sight (aperture loop, its base and spring bits at x -2..3 on top of the rail's rear end) is removed
+# and a small scope sits over the rear of the rail: rounded eyepiece, ribbed rear body, a narrow waist, then a flared
+# objective bell at the front, held by two ring mounts on a base plate clamped to the rail.
+rear_sight = [c for c in islands(bm.verts) if bone_of(c[0]) == G_GRIP and len(c) != 8
+              and bounds(c)[0].x >= -2.0 and bounds(c)[1].x <= 3.0 and bounds(c)[0].z >= rail_top - 2.2
+              and bounds(c)[1].z > rail_top - 0.8]
+rs_n = sum(len(c) for c in rear_sight)
+rs_top = max(bounds(c)[1].z for c in rear_sight)
+bmesh.ops.delete(bm, geom=[v for c in rear_sight for v in c], context="VERTS")
+
+xb, xf, sz = SCOPE_X0, SCOPE_X0 + SCOPE_LEN, SCOPE_AXIS_Z
+scope_prof = [
+    (xb + 0.3, 0.0), (xb + 0.3, 0.78), (xb, 0.84), (xb, 0.98), (xb + 0.08, 1.08), (xb + 0.25, 1.14),  # eyepiece
+    (xb + 0.5, 1.15), (xb + 3.4, 1.15), (xb + 3.5, 1.23), (xb + 3.9, 1.23), (xb + 4.0, 1.15),       # body + rib
+    (xb + 4.25, 1.15), (xb + 4.9, 0.86), (xb + 6.6, 0.86),                                          # waist
+    (xb + 7.6, 1.0), (xb + 8.6, 1.35), (xb + 9.3, 1.5), (xf - 0.3, 1.5),                            # objective bell
+    (xf - 0.08, 1.46), (xf, 1.36), (xf, 1.2), (xf - 0.35, 1.2), (xf - 0.35, 0.0)]                   # recessed lens
+scope = lathe(scope_prof, G_GRIP, seg=48, axis_z=sz, sharp_deg=40)
+# two ring mounts: a band round the tube on a block down to the base plate
+mount_faces = []
+base_top = rail_top + 0.4
+for cx, r in ((xb + 2.1, 1.15), (xb + 5.75, 0.86)):
+    mount_faces += lathe([(cx - 0.42, 0.0), (cx - 0.42, r + 0.14), (cx + 0.42, r + 0.14), (cx + 0.42, 0.0)],
+                         G_GRIP, seg=48, axis_z=sz, sharp_deg=40)
+    mount_faces += slab([(cx - 0.42, base_top - 0.05), (cx + 0.42, base_top - 0.05), (cx + 0.42, sz),
+                         (cx - 0.42, sz)], -0.8, 0.8, G_GRIP, bevel=0.06)
+# base plate clamped over the rail top, with chamfered ends
+# Its rear end drops down into the notch the sight's clamp left behind the rail (x 0.4..1.75, down to z 11.9), so it
+# reads as the rail's end stop; the rest sits over the rail teeth.
+bx0, bx1, notch_x1, notch_z = 0.35, xb + 6.7, 1.75, rail_top - 2.09
+mount_faces += slab([(bx0, notch_z), (notch_x1, notch_z), (notch_x1, rail_top - 0.25), (bx1, rail_top - 0.25),
+                     (bx1 + 0.3, base_top - 0.15), (bx1, base_top), (bx0 + 0.3, base_top), (bx0, base_top - 0.3)],
+                    -1.42, 1.42, G_GRIP, bevel=0.05)
+new_faces += scope + mount_faces
+report["scope"] = (f"rear sight removed ({rs_n} verts, {len(rear_sight)} parts, was up to z {rs_top:.2f}); scope x {xb}..{xf}, "
+                   f"axis z {sz}, objective r 1.5, mounts at x {xb + 2.1:.2f} / {xb + 5.75:.2f}")
+
+# ---------------------------------------------------------------- texture the new parts from the nearest original surface
+# Per-vertex nearest lookups gave blotchy, stretched texels on the tubes, so every new face gets one UV: the texel of
+# the plain left side of the casing, i.e. a flat patch of the same material.
+kd = KDTree(len(uv_src))
+for i, (p, _) in enumerate(uv_src):
+    kd.insert(p, i)
+kd.balance()
+PLAIN_UV = uv_src[kd.find(Vector((26.0, 2.6, 10.3)))[1]][1]
+for f in new_faces:
+    for l in f.loops:
+        l[uvl].uv = PLAIN_UV
+
+# The new parts get their own material slot (METAL_SLOT, index 1) so Unreal can give them a separate material; the
+# original parts keep slot 0, the rifle material.
+if METAL_SLOT not in OB.data.materials:
+    OB.data.materials.append(bpy.data.materials.get(METAL_SLOT) or bpy.data.materials.new(METAL_SLOT))
+metal_idx = list(OB.data.materials.keys()).index(METAL_SLOT)
+n_metal = 0
+for f in new_faces:
+    if f.is_valid:
+        f.material_index = metal_idx
+        n_metal += 1
+report["materials"] = (f"slot 0 {OB.data.materials[0].name} (original parts), slot {metal_idx} {METAL_SLOT} "
+                       f"({n_metal} faces: barrel, hinge, scope, caps, plates)")
+
+# ---------------------------------------------------------------- write back
+bm.normal_update()
+bm.transform(TO_RIG.inverted())
+bm.to_mesh(OB.data)
+bm.free()
+OB.data.update()
+SOCKETS = {  # sockets whose geometry moved (UE socket values: x fwd, y RIGHT, z up, relative to the bone)
+    "Muzzle (Barrel)": (round(x1 - CASING_X1, 3), 0.0, round(AXIS_Z - 8.93, 3)),
+    "AimSocket (Grip)": (0.0, 0.0, SCOPE_AXIS_Z),  # sight line now runs down the scope axis
+}
+for k, v in report.items():
+    print(f"{k}: {v}")
+print("verts", len(OB.data.vertices), "| new socket values:", SOCKETS)
+
+
+def export():
+    """Save SKM_Rifle_Blaster.blend and write SKM_Rifle_Blaster.fbx (armature `Root` = UE's Root bone, no leaf bones)."""
+    for pb in ARM.pose.bones:
+        pb.matrix_basis = Matrix.Identity(4)
+    bpy.ops.wm.save_as_mainfile(filepath=DIR + "SKM_Rifle_Blaster.blend")
+    for o in bpy.context.view_layer.objects:
+        o.hide_set(False)
+        o.select_set(o in (ARM, OB))
+    bpy.context.view_layer.objects.active = ARM
+    bpy.ops.export_scene.fbx(filepath=DIR + "SKM_Rifle_Blaster.fbx", use_selection=True,
+                             object_types={"ARMATURE", "MESH"}, global_scale=1.0, apply_unit_scale=True,
+                             add_leaf_bones=False, bake_anim=False, mesh_smooth_type="FACE",
+                             use_armature_deform_only=False, primary_bone_axis="Y", secondary_bone_axis="X",
+                             axis_forward="-Z", axis_up="Y")
+    print("exported; update these sockets in UE:", SOCKETS)
