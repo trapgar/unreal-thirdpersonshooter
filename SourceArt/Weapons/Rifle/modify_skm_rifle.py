@@ -466,6 +466,10 @@ def slab(pts_xz, y0, y1, bone, bevel=0.0, cuts=()):
     caps = [f for f in faces if f.is_valid and len(f.verts) > 4]
     faces = [f for f in faces if f.is_valid and f not in caps]
     faces += bmesh.ops.triangulate(bm, faces=caps, quad_method="BEAUTY", ngon_method="BEAUTY")["faces"]
+    # Bevel rebuilds the side faces next to the bevelled edges, and those come back in neither list, so return every face
+    # of the slab (it is its own island). Missing faces kept slot 0 with UV (0, 0) and rendered as shiny black.
+    seed = next(v for f in faces if f.is_valid for v in f.verts)
+    faces = list({f for v in islands([seed])[0] for f in v.link_faces})
     return faces
 
 
@@ -618,6 +622,13 @@ report["rail rear end"] = (f"front end (x {cut_f:.2f}..) mirrored about x {mirro
                            f"{min(v.co.x for v in dup_v if v.is_valid):.2f}..{cut_r:.2f}; {n_seam} seam verts welded, {len(seam_fill)} fill faces, "
                            f"{open_seam} open seam edges; sight screw {sum(len(c) for c in sight_screw)} verts removed")
 
+# At the front, the sliced front-sight stump closes the top of the rail between the toothed strip and the latch; it is
+# not mirrored (only a sliver of it would come across), so a short block of the toothed strip's cross section closes
+# that gap at the rear instead.
+GAP_LEN = 0.62                 # runs slightly under the latch so no slit is left
+gap_fill = slab([(tx0 - GAP_LEN, rail_top - 0.77), (tx0, rail_top - 0.77), (tx0, rail_top), (tx0 - GAP_LEN, rail_top)],
+                -1.26, 1.26, G_GRIP)
+
 xb, xf, sz = SCOPE_X0, SCOPE_X0 + SCOPE_LEN, SCOPE_AXIS_Z
 # Each end is open: a rim, a lens retaining step, then a bore running back into the tube to a closed back wall. The
 # bore (the "inside") gets the rail's matte black; a domed glass lens (GLASS_SLOT) sits in the bore just behind the rim,
@@ -689,28 +700,34 @@ def knob_y(cx, cz, r, y0, y1, bone, ribs=14, rib_depth=0.05):
 
 
 mount_faces = []
-clamp_x0, clamp_x1 = xb + 0.35, xb + 4.35          # on the toothed strip, clear of both rail end connectors
+# The mount sits under the middle of the scope, across the waist. The waist is its narrowest part (r 0.86), so the riser
+# is a wide lower block topped by a narrower neck whose top corners meet the waist: everywhere else the tube is wider,
+# so the neck's top stays inside it with no gap.
+mount_cx = xb + 5.85                                 # middle of the scope's waist
+clamp_x0, clamp_x1 = mount_cx - 1.9, mount_cx + 1.9  # on the toothed strip
 clamp_top, clamp_bot, jaw_in, jaw_out = rail_top + 0.45, rail_top - 1.05, 1.31, 1.62
 mount_faces += slab_yz([(-jaw_out, clamp_bot), (-jaw_in, clamp_bot), (-jaw_in, rail_top + 0.02), (jaw_in, rail_top + 0.02),
                         (jaw_in, clamp_bot), (jaw_out, clamp_bot), (jaw_out, clamp_top - 0.2), (jaw_out - 0.2, clamp_top),
                         (-jaw_out + 0.2, clamp_top), (-jaw_out, clamp_top - 0.2)], clamp_x0, clamp_x1, G_GRIP, bevel=0.05)
-# riser: as wide as the body is round where its top corners meet the tube, so it runs into the scope with no gap
-ris_x0, ris_x1, ris_w = xb + 0.7, xb + 4.0, 0.95
-ris_top = sz - math.sqrt(1.15 ** 2 - ris_w ** 2)
-mount_faces += slab([(ris_x0, clamp_top - 0.05), (ris_x1, clamp_top - 0.05), (ris_x1, ris_top - 0.3),
-                     (ris_x1 - 0.3, ris_top + 0.05), (ris_x0 + 0.3, ris_top + 0.05), (ris_x0, ris_top - 0.3)],
-                    -ris_w, ris_w, G_GRIP, bevel=0.06)
-knob_x, knob_z = (clamp_x0 + clamp_x1) / 2, rail_top - 0.45
+blk_x0, blk_x1, blk_w, blk_top = mount_cx - 1.6, mount_cx + 1.6, 1.0, sz - 1.05     # lower block, just under the waist
+mount_faces += slab([(blk_x0, clamp_top - 0.05), (blk_x1, clamp_top - 0.05), (blk_x1, blk_top - 0.25),
+                     (blk_x1 - 0.25, blk_top), (blk_x0 + 0.25, blk_top), (blk_x0, blk_top - 0.25)],
+                    -blk_w, blk_w, G_GRIP, bevel=0.06)
+neck_w = 0.7
+neck_top = sz - math.sqrt(0.86 ** 2 - neck_w ** 2)
+mount_faces += slab([(blk_x0 + 0.35, blk_top - 0.05), (blk_x1 - 0.35, blk_top - 0.05), (blk_x1 - 0.35, neck_top + 0.03),
+                     (blk_x0 + 0.35, neck_top + 0.03)], -neck_w, neck_w, G_GRIP, bevel=0.04)
+knob_x, knob_z = mount_cx, rail_top - 0.45
 mount_faces += knob_y(knob_x, knob_z, 0.55, -jaw_out + 0.02, -jaw_out - 0.6, G_GRIP)         # thumb knob (right)
 mount_faces += cyl_y(knob_x, knob_z, 0.4, -jaw_out - 0.58, -jaw_out - 0.7, G_GRIP, seg=28)   # its end cap
 mount_faces += cyl_y(knob_x, knob_z, 0.36, jaw_out - 0.02, jaw_out + 0.22, G_GRIP, seg=6)    # hex nut (left)
-for s in (1, -1):                                                                           # riser cross bolt
-    y0_, y1_ = sorted((s * (ris_w - 0.02), s * (ris_w + 0.08)))
-    mount_faces += cyl_y((ris_x0 + ris_x1) / 2, (clamp_top + ris_top) / 2 - 0.05, 0.22, y0_, y1_, G_GRIP, seg=20)
-new_faces += scope
+for s in (1, -1):                                                                           # block cross bolt
+    y0_, y1_ = sorted((s * (blk_w - 0.02), s * (blk_w + 0.08)))
+    mount_faces += cyl_y(mount_cx, (clamp_top + blk_top) / 2, 0.2, y0_, y1_, G_GRIP, seg=20)
+new_faces += scope + mount_faces                     # the mount takes the scope body's metal material
 report["scope"] = (f"rear sight removed ({rs_n} verts, {len(rear_sight)} parts, was up to z {rs_top:.2f}); scope x {xb}..{xf}, "
-                   f"axis z {sz}, objective r 1.5; ACOG-style mount: clamp x {clamp_x0:.2f}..{clamp_x1:.2f} "
-                   f"(rail teeth {tx0:.2f}..{tx1:.2f}), riser x {ris_x0:.2f}..{ris_x1:.2f} up to z {ris_top:.2f}")
+                   f"axis z {sz}, objective r 1.5; ACOG-style mount centred at x {mount_cx:.2f}: clamp x "
+                   f"{clamp_x0:.2f}..{clamp_x1:.2f} (rail teeth {tx0:.2f}..{tx1:.2f}), neck up to z {neck_top:.2f}")
 
 # ---------------------------------------------------------------- texture the new parts from the nearest original surface
 # Per-vertex nearest lookups gave blotchy, stretched texels on the tubes, so every new face gets one UV: the texel of
@@ -724,12 +741,12 @@ for f in new_faces + scope_glass:
     for l in f.loops:
         l[uvl].uv = PLAIN_UV
 
-# The scope mount and the scope's bores stay on the rifle material (slot 0) and are box-projected into a small square
+# The scope's bores and the rail's seam fills and gap filler stay on the rifle material (slot 0) and are box-projected into a small square
 # in the middle of the UVs of the rail's largest flat side face, so every texture the material reads (diffuse, AO/
 # roughness/metal, normal, masks) is the rail's own. A single shared texel would give zero-area UVs, which leaves
 # Unreal no tangents for the normal map, and a patch found elsewhere in the texture can differ in the mask texture.
 bm.normal_update()  # bm.transform(TO_RIG) left the imported normals in the old frame
-rail_parts = [f for f in mount_faces + scope_bore + seam_fill if f.is_valid]
+rail_parts = [f for f in scope_bore + seam_fill + gap_fill if f.is_valid]
 skip = set(rail_parts) | set(new_faces) | set(scope) | set(scope_glass)
 rail_sides = [f for f in bm.faces if f.is_valid and f not in skip and f.material_index == 0
               and tx0 + 4.0 < f.calc_center_median().x < tx1 - 1.0 and rail_top - 1.2 < f.calc_center_median().z < rail_top
