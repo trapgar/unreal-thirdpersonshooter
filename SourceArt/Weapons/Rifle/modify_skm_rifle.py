@@ -6,8 +6,8 @@ Run inside Blender (unit scale 0.01). It re-imports SKM_Rifle.fbx into an empty 
     export()   # writes SKM_Rifle_Blaster.blend / .fbx
 
 Edits, all in rig space (cm; x forward, y left, z up; origin = Grip bone):
-  1. stock cut off at x = CUT_X; the open ends filled, and a round tube stub on the barrel axis closes the back, so the
-     rear reads as the barrel running through the gun
+  1. stock cut off at x = CUT_X; the open ends filled, and a butt cap lofted from the cut outline closes the back,
+     easing from the squarish receiver into a rounded square with a rounded edge
   2. the upper casing (receiver shell + rail + sights + bolt/ejection parts) lowered so it is centred on the barrel axis;
      its top ends up CASING_TOP_ABOVE_AXIS above the barrel axis; it is then cut back to just in front of the rail
      (CASING_FRONT_GAP past its end connector) and capped, leaving the barrel exposed in front of it
@@ -35,7 +35,7 @@ MUZZLE_X = CASING_X1 + 5.08     # muzzle end, 2 in in front of the original casi
 CASING_FRONT_GAP = 0.45         # casing is cut this far in front of the rail's end connector
 
 CASING_TOP_ABOVE_AXIS = 3.0     # casing top height above the barrel axis (casing centred on the axis)
-REAR_LEN = 2.2                  # how far the round tube stub sticks out behind the casing
+REAR_LEN = 2.2                  # how far the butt cap sticks out behind the casing
 RAIL_PERIOD = 6 * 0.6177        # rail repeat: six teeth (0.6177 cm each) ~ one side slot (3.698)
 RAIL_REPEATS = 5                # repeats cut out of the middle; puts the rail's end connector at the magazine's front
 RAIL_CUT_X = 8.54               # rear cut, on a tooth crest between two side slots (the front cut lands on a crest too)
@@ -405,11 +405,77 @@ new_faces += bar
 report["ports"] = (f"{ports} ports (r {PORT_R}, {len(PORT_ANGLES)} rows x ~{n_cols}) on x {px0 - PORT_R:.2f}..{px1 + PORT_R:.2f}; "
                    f"barrel exposed x {PLATE_X1:.2f}..{x1:.2f}")
 
-# ---------------------------------------------------------------- 5. rear: round tube stub continuing the barrel axis
-rx0, rx1 = CUT_X + 2.0, CUT_X - REAR_LEN
-rear = lathe([(rx0, 0.0), (rx0, R), (rx1 + 0.9, R), (rx1 + 0.75, R + 0.15), (rx1 + 0.35, R + 0.15),
-              (rx1 + 0.1, R - 0.25), (rx1, R - 0.9), (rx1, 0.0)], G_GRIP, sharp_deg=50)
+# ---------------------------------------------------------------- 5. rear: butt cap lofted from the receiver outline
+# The butt cap is lofted from the receiver's own cut outline (convex hull of everything cut at CUT_X), so it starts
+# flush with the squarish receiver; over REAR_BLEND it eases into a rounded square (superellipse) of the same width and
+# height, then rolls over a REAR_ROUND fillet into a flat back face.
+REAR_BLEND, REAR_ROUND, REAR_SEG = 1.4, 0.45, 64
+cut_pts = [(round(v.co.y, 3), round(v.co.z, 3)) for v in bm.verts if abs(v.co.x - CUT_X) < 1e-3]
+butt = hull2d(cut_pts)
+bz0, bz1 = min(p[1] for p in butt), max(p[1] for p in butt)
+by = max(abs(p[0]) for p in butt)
+bc = Vector((0.0, (bz0 + bz1) / 2))
+bh = (bz1 - bz0) / 2
+
+
+def hull_r(t):
+    """Distance from bc to the butt outline along angle t (in the yz plane)."""
+    d = Vector((math.cos(t), math.sin(t)))
+    best = 0.0
+    for i in range(len(butt)):
+        p, q = Vector(butt[i]) - bc, Vector(butt[(i + 1) % len(butt)]) - bc
+        e = q - p
+        den = d.x * e.y - d.y * e.x
+        if abs(den) < 1e-9:
+            continue
+        s = (p.x * e.y - p.y * e.x) / den       # along the ray
+        u = (p.x * d.y - p.y * d.x) / den       # along the edge
+        if s > 0 and -1e-6 <= u <= 1 + 1e-6:
+            best = max(best, s)
+    return best
+
+
+def squircle_r(t, n=4.0):
+    c, s = abs(math.cos(t)), abs(math.sin(t))
+    return 1.0 / ((c / by) ** n + (s / bh) ** n) ** (1.0 / n)
+
+
+angles = [2 * math.pi * i / REAR_SEG for i in range(REAR_SEG)]
+r0 = [hull_r(t) for t in angles]
+r1 = [squircle_r(t) for t in angles]
+stations = []                                   # (x, blend 0..1, inset)
+for k in range(6):
+    s = k / 5
+    stations.append((CUT_X - REAR_BLEND * s, s * s * (3 - 2 * s), 0.0))
+body_end = CUT_X - (REAR_LEN - REAR_ROUND)
+stations.append((body_end, 1.0, 0.0))
+for k in range(1, 7):                           # quarter-round fillet into the back face
+    a = math.radians(90 * k / 6)
+    stations.append((body_end - REAR_ROUND * math.sin(a), 1.0, REAR_ROUND * (1 - math.cos(a))))
+rings = []
+for x, s, inset in stations:
+    ring = []
+    for t, ra, rb in zip(angles, r0, r1):
+        r = max(ra + (rb - ra) * s - inset, 0.05)
+        ring.append(bm.verts.new((x, bc.x + r * math.cos(t), bc.y + r * math.sin(t))))
+    rings.append(ring)
+pole = bm.verts.new((stations[-1][0], bc.x, bc.y))
+rear = []
+for a_, b_ in zip(rings, rings[1:]):
+    for i in range(REAR_SEG):
+        j = (i + 1) % REAR_SEG
+        rear.append(bm.faces.new((a_[i], a_[j], b_[j], b_[i])))
+rear += [bm.faces.new((rings[-1][i], rings[-1][(i + 1) % REAR_SEG], pole)) for i in range(REAR_SEG)]
+for v in [v for r in rings for v in r] + [pole]:
+    v[deform][G_GRIP] = 1.0
+bmesh.ops.recalc_face_normals(bm, faces=rear)
+for f in rear:
+    f.smooth = True
+for f in rear[-REAR_SEG:]:                      # the flat back face shades flat
+    f.smooth = False
 new_faces += rear
+report["butt cap"] = (f"lofted from a {len(butt)}-point cut outline (y +-{by:.2f}, z {bz0:.2f}..{bz1:.2f}) to a "
+                      f"rounded square, back face at x {stations[-1][0]:.2f}")
 
 # ---------------------------------------------------------------- 6. magazine: horizontal, out of the left side, at barrel height
 mag = [v for v in bm.verts if bone_of(v) == G_MAG]
