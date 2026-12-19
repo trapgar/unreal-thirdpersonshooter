@@ -16,6 +16,7 @@ Edits, all in rig space (cm; x forward, y left, z up; origin = Grip bone):
   4. magazine and its receptor (the old well lip + release button) turned 90 degrees to stick out horizontally from
      the LEFT side (+y) at barrel height
   5. folding-stock hinge plates on both sides of the underbarrel, pivot boss just past the end of the barrel
+  6. rear sight replaced by a small scope with glass lenses on an ACOG-style mount; the rail's rear end mirrors its front end
 
 Bones are untouched (names, hierarchy, rest pose). The magazine stays 100% on the Magazine bone and the new barrel is
 100% on the Barrel bone. Moved parts keep their bones, so sockets that sit on moved geometry need updating in UE:
@@ -46,7 +47,7 @@ PORT_DEPTH_R = 1.25            # blind holes go down to this radius
 PORT_SEG = 72                  # barrel segments around
 PORT_RING_STEP = 0.4           # ring spacing along the exposed barrel
 PORT_HOLE_SEG = 16             # segments around each hole
-SCOPE_X0 = -0.8                # scope rear (eyepiece) end
+SCOPE_X0 = 1.6                 # scope rear (eyepiece) end; its mount clamps on the toothed rail just in front of the rear end connector
 SCOPE_LEN = 11.5               # scope length; the objective bell faces the muzzle
 SCOPE_AXIS_Z = 16.0            # scope axis height (rail top is 13.99)
 METAL_SLOT = "M_Blaster_Metal"  # material slot for the parts this script adds (barrel, hinge, scope body, caps)
@@ -554,13 +555,68 @@ new_faces = [f for f in set(new_faces) if f.is_valid]
 # ---------------------------------------------------------------- 8. rear sight -> small scope
 # The flip-up rear sight (aperture loop, its base and spring bits at x -2..3 on top of the rail's rear end) is removed
 # and a small scope sits over the rear of the rail: rounded eyepiece, ribbed rear body, a narrow waist, then a flared
-# objective bell at the front, held by two ring mounts on a base plate clamped to the rail.
+# objective bell at the front, on an ACOG-style mount (riser block on a rail clamp with a thumb knob). The rail's rear
+# end is rebuilt as a mirror of its front end (8a).
 rear_sight = [c for c in islands(bm.verts) if bone_of(c[0]) == G_GRIP and len(c) != 8
               and bounds(c)[0].x >= -2.0 and bounds(c)[1].x <= 3.0 and bounds(c)[0].z >= rail_top - 2.2
               and bounds(c)[1].z > rail_top - 0.8]
 rs_n = sum(len(c) for c in rear_sight)
 rs_top = max(bounds(c)[1].z for c in rear_sight)
 bmesh.ops.delete(bm, geom=[v for c in rear_sight for v in c], context="VERTS")
+# the sight's clamp screw, which poked out of both sides of the rail at x ~2.9
+sight_screw = [c for c in islands(bm.verts) if bone_of(c[0]) == G_GRIP and bounds(c)[0].x > 2.6
+               and bounds(c)[1].x < 3.2 and bounds(c)[1].y > 1.35 and rail_top - 2.0 < bounds(c)[0].z < rail_top]
+bmesh.ops.delete(bm, geom=[v for c in sight_screw for v in c], context="VERTS")
+
+# ---------------------------------------------------------------- 8a. the rail starts the way it ends
+# Everything of the rail in front of the toothed strip's front end (side strips' ends, the end connector with its latch
+# and cross pin) is copied, mirrored about the toothed strip's middle and welded on at its rear end, replacing the
+# plain stub the rear sight sat on, so both ends of the rail match.
+rail_isl = [c for c in islands(bm.verts) if bone_of(c[0]) == G_GRIP and bounds(c)[0].z >= casing_top - 0.06
+            and bounds(c)[1].z <= rail_top + 0.02 and bounds(c)[1].x <= casing_front + 0.01]
+teeth = max((c for c in rail_isl if bounds(c)[1].z > rail_top - 0.02 and bounds(c)[0].z > rail_top - 0.9),
+            key=lambda c: bounds(c)[1].x - bounds(c)[0].x)
+tx0, tx1 = bounds(teeth)[0].x, bounds(teeth)[1].x
+mirror_x = (tx0 + tx1) / 2
+cut_f, cut_r = tx1 + 0.005, tx0 - 0.005                 # mirror images of each other
+new_set = set(new_faces)
+# parts wholly in front of the cut, plus the side strips running the full length (the sliced front-sight stump that
+# straddles the cut is left out: only a thin sliver of it would come across)
+src = [c for c in rail_isl if bounds(c)[0].x > cut_f - 0.02 or (bounds(c)[0].x < cut_r and bounds(c)[1].x > cut_f)]
+src_v = [v for c in src for v in c]
+src_e = list({e for v in src_v for e in v.link_edges})
+src_f = list({f for v in src_v for f in v.link_faces})
+dup = bmesh.ops.duplicate(bm, geom=src_v + src_e + src_f)
+dup_new = [dup["face_map"][f] for f in src_f if f in new_set]   # copies of front-sight caps stay on the metal slot
+dup_geom = dup["geom"]
+res = bmesh.ops.bisect_plane(bm, geom=dup_geom, plane_co=(cut_f, 0, 0), plane_no=(1, 0, 0), clear_inner=True)
+dup_v = [v for v in {g for g in dup_geom + res["geom"] if isinstance(g, bmesh.types.BMVert)} if v.is_valid]
+for v in dup_v:
+    v.co.x = 2 * mirror_x - v.co.x
+dup_f = list({f for v in dup_v for f in v.link_faces})
+bmesh.ops.reverse_faces(bm, faces=dup_f)                # mirroring turned them inside out
+for f in dup_f:
+    f.normal_update()
+new_faces += [f for f in dup_new if f.is_valid]
+rear = [v for c in rail_isl if bounds(c)[0].x < cut_r for v in c if v.is_valid]
+rear_e = list({e for v in rear for e in v.link_edges})
+rear_f = list({f for v in rear for f in v.link_faces})
+bmesh.ops.bisect_plane(bm, geom=rear + rear_e + rear_f, plane_co=(cut_r, 0, 0), plane_no=(1, 0, 0), clear_inner=True)
+seam = [v for v in bm.verts if abs(v.co.x - cut_r) < 1e-3 and v.co.z > casing_top - 0.1]
+n_seam = len(seam)
+bmesh.ops.remove_doubles(bm, verts=seam, dist=0.02)
+new_faces = [f for f in new_faces if f.is_valid]   # the weld can merge away faces
+# the two cross sections do not match everywhere: close what is left open at the seam
+seam_open = [e for e in bm.edges if e.is_boundary and all(abs(v.co.x - cut_r) < 1e-3 and v.co.z > casing_top - 0.1
+                                                          for v in e.verts)]
+seam_fill = bmesh.ops.holes_fill(bm, edges=seam_open, sides=0)["faces"]
+for f in seam_fill:
+    f.normal_update()
+open_seam = sum(1 for e in bm.edges if e.is_boundary and all(abs(v.co.x - cut_r) < 1e-3 and v.co.z > casing_top - 0.1
+                                                             for v in e.verts))
+report["rail rear end"] = (f"front end (x {cut_f:.2f}..) mirrored about x {mirror_x:.2f} to x "
+                           f"{min(v.co.x for v in dup_v if v.is_valid):.2f}..{cut_r:.2f}; {n_seam} seam verts welded, {len(seam_fill)} fill faces, "
+                           f"{open_seam} open seam edges; sight screw {sum(len(c) for c in sight_screw)} verts removed")
 
 xb, xf, sz = SCOPE_X0, SCOPE_X0 + SCOPE_LEN, SCOPE_AXIS_Z
 # Each end is open: a rim, a lens retaining step, then a bore running back into the tube to a closed back wall. The
@@ -602,24 +658,59 @@ def lens(x_rim, r, dome, facing):
 
 
 scope_glass = lens(EYE_LENS_X, 0.8, 0.06, -1) + lens(OBJ_LENS_X, 1.2, 0.08, 1)  # sized to the rim wall at the step
-# two ring mounts: a band round the tube on a block down to the base plate
+# ACOG-style mount: a riser block under the scope's straight body, standing on a rail clamp that wraps the rail's top
+# and sides, with a knurled thumb knob on the right and a hex nut on the left.
+
+
+def slab_yz(pts_yz, x0, x1, bone, bevel=0.0):
+    """Polygon in the YZ plane extruded along x (slab() built in swapped axes, then swapped back)."""
+    fs = slab(pts_yz, x0, x1, bone, bevel=bevel)
+    for v in {v for f in fs for v in f.verts}:
+        v.co.x, v.co.y = v.co.y, v.co.x
+    bmesh.ops.recalc_face_normals(bm, faces=fs)
+    for f in fs:
+        f.normal_update()
+    return fs
+
+
+def knob_y(cx, cz, r, y0, y1, bone, ribs=14, rib_depth=0.05):
+    """Knurled knob along y: a cylinder whose rim alternates r / r - rib_depth, capped both ends."""
+    n = ribs * 2
+    rr = [r if i % 2 == 0 else r - rib_depth for i in range(n)]
+    a = [bm.verts.new((cx + rr[i] * math.cos(2 * math.pi * i / n), y0, cz + rr[i] * math.sin(2 * math.pi * i / n)))
+         for i in range(n)]
+    b = [bm.verts.new((v.co.x, y1, v.co.z)) for v in a]
+    fs = [bm.faces.new(a), bm.faces.new(list(reversed(b)))]
+    fs += [bm.faces.new((a[i], a[(i + 1) % n], b[(i + 1) % n], b[i])) for i in range(n)]
+    for v in a + b:
+        v[deform][bone] = 1.0
+    bmesh.ops.recalc_face_normals(bm, faces=fs)
+    return fs
+
+
 mount_faces = []
-base_top = rail_top + 0.4
-for cx, r in ((xb + 2.1, 1.15), (xb + 5.75, 0.86)):
-    mount_faces += lathe([(cx - 0.42, 0.0), (cx - 0.42, r + 0.14), (cx + 0.42, r + 0.14), (cx + 0.42, 0.0)],
-                         G_GRIP, seg=48, axis_z=sz, sharp_deg=40)
-    mount_faces += slab([(cx - 0.42, base_top - 0.05), (cx + 0.42, base_top - 0.05), (cx + 0.42, sz),
-                         (cx - 0.42, sz)], -0.8, 0.8, G_GRIP, bevel=0.06)
-# base plate clamped over the rail top, with chamfered ends
-# Its rear end drops down into the notch the sight's clamp left behind the rail (x 0.4..1.75, down to z 11.9), so it
-# reads as the rail's end stop; the rest sits over the rail teeth.
-bx0, bx1, notch_x1, notch_z = 0.35, xb + 6.7, 1.75, rail_top - 2.09
-mount_faces += slab([(bx0, notch_z), (notch_x1, notch_z), (notch_x1, rail_top - 0.25), (bx1, rail_top - 0.25),
-                     (bx1 + 0.3, base_top - 0.15), (bx1, base_top), (bx0 + 0.3, base_top), (bx0, base_top - 0.3)],
-                    -1.42, 1.42, G_GRIP, bevel=0.05)
+clamp_x0, clamp_x1 = xb + 0.35, xb + 4.35          # on the toothed strip, clear of both rail end connectors
+clamp_top, clamp_bot, jaw_in, jaw_out = rail_top + 0.45, rail_top - 1.05, 1.31, 1.62
+mount_faces += slab_yz([(-jaw_out, clamp_bot), (-jaw_in, clamp_bot), (-jaw_in, rail_top + 0.02), (jaw_in, rail_top + 0.02),
+                        (jaw_in, clamp_bot), (jaw_out, clamp_bot), (jaw_out, clamp_top - 0.2), (jaw_out - 0.2, clamp_top),
+                        (-jaw_out + 0.2, clamp_top), (-jaw_out, clamp_top - 0.2)], clamp_x0, clamp_x1, G_GRIP, bevel=0.05)
+# riser: as wide as the body is round where its top corners meet the tube, so it runs into the scope with no gap
+ris_x0, ris_x1, ris_w = xb + 0.7, xb + 4.0, 0.95
+ris_top = sz - math.sqrt(1.15 ** 2 - ris_w ** 2)
+mount_faces += slab([(ris_x0, clamp_top - 0.05), (ris_x1, clamp_top - 0.05), (ris_x1, ris_top - 0.3),
+                     (ris_x1 - 0.3, ris_top + 0.05), (ris_x0 + 0.3, ris_top + 0.05), (ris_x0, ris_top - 0.3)],
+                    -ris_w, ris_w, G_GRIP, bevel=0.06)
+knob_x, knob_z = (clamp_x0 + clamp_x1) / 2, rail_top - 0.45
+mount_faces += knob_y(knob_x, knob_z, 0.55, -jaw_out + 0.02, -jaw_out - 0.6, G_GRIP)         # thumb knob (right)
+mount_faces += cyl_y(knob_x, knob_z, 0.4, -jaw_out - 0.58, -jaw_out - 0.7, G_GRIP, seg=28)   # its end cap
+mount_faces += cyl_y(knob_x, knob_z, 0.36, jaw_out - 0.02, jaw_out + 0.22, G_GRIP, seg=6)    # hex nut (left)
+for s in (1, -1):                                                                           # riser cross bolt
+    y0_, y1_ = sorted((s * (ris_w - 0.02), s * (ris_w + 0.08)))
+    mount_faces += cyl_y((ris_x0 + ris_x1) / 2, (clamp_top + ris_top) / 2 - 0.05, 0.22, y0_, y1_, G_GRIP, seg=20)
 new_faces += scope
 report["scope"] = (f"rear sight removed ({rs_n} verts, {len(rear_sight)} parts, was up to z {rs_top:.2f}); scope x {xb}..{xf}, "
-                   f"axis z {sz}, objective r 1.5, mounts at x {xb + 2.1:.2f} / {xb + 5.75:.2f}")
+                   f"axis z {sz}, objective r 1.5; ACOG-style mount: clamp x {clamp_x0:.2f}..{clamp_x1:.2f} "
+                   f"(rail teeth {tx0:.2f}..{tx1:.2f}), riser x {ris_x0:.2f}..{ris_x1:.2f} up to z {ris_top:.2f}")
 
 # ---------------------------------------------------------------- texture the new parts from the nearest original surface
 # Per-vertex nearest lookups gave blotchy, stretched texels on the tubes, so every new face gets one UV: the texel of
@@ -633,14 +724,20 @@ for f in new_faces + scope_glass:
     for l in f.loops:
         l[uvl].uv = PLAIN_UV
 
-# The scope mount and the scope's bores stay on the rifle material (slot 0) so they take the rail's matte black
-# instead of the shiny metal. They are box-projected into RAIL_PATCH, a 5-texel square of T_Rifle_D/_AORM/_N that
-# matches the rail (diffuse 0.19 grey, AO ~1, roughness ~0.61, flat normal) and is even across its area. Collapsing
-# their UVs onto one texel instead gave zero-area UVs, so Unreal could not build tangents and the normal map tilted
-# the normals at random, which rendered them glossy black.
-RAIL_PATCH = (Vector((0.0547, 0.9531)), 5 / 256)          # corner (u, v) and size of the square, in UV units
+# The scope mount and the scope's bores stay on the rifle material (slot 0) and are box-projected into a small square
+# in the middle of the UVs of the rail's largest flat side face, so every texture the material reads (diffuse, AO/
+# roughness/metal, normal, masks) is the rail's own. A single shared texel would give zero-area UVs, which leaves
+# Unreal no tangents for the normal map, and a patch found elsewhere in the texture can differ in the mask texture.
 bm.normal_update()  # bm.transform(TO_RIG) left the imported normals in the old frame
-rail_parts = [f for f in mount_faces + scope_bore if f.is_valid]
+rail_parts = [f for f in mount_faces + scope_bore + seam_fill if f.is_valid]
+skip = set(rail_parts) | set(new_faces) | set(scope) | set(scope_glass)
+rail_sides = [f for f in bm.faces if f.is_valid and f not in skip and f.material_index == 0
+              and tx0 + 4.0 < f.calc_center_median().x < tx1 - 1.0 and rail_top - 1.2 < f.calc_center_median().z < rail_top
+              and abs(f.normal.y) > 0.95]
+rail_face = max(rail_sides, key=lambda f: f.calc_area())
+fuv = [l[uvl].uv.copy() for l in rail_face.loops]
+uc = sum(fuv, Vector((0.0, 0.0))) / len(fuv)
+side = 0.3 * min(max(u.x for u in fuv) - min(u.x for u in fuv), max(u.y for u in fuv) - min(u.y for u in fuv))
 span = max(max(v.co[i] for f in rail_parts for v in f.verts) - min(v.co[i] for f in rail_parts for v in f.verts)
            for i in range(3))
 lo = Vector([min(v.co[i] for f in rail_parts for v in f.verts) for i in range(3)])
@@ -650,7 +747,7 @@ for f in rail_parts:
     a, b = [i for i in range(3) if i != ax]
     for l in f.loops:
         p = l.vert.co - lo
-        l[uvl].uv = RAIL_PATCH[0] + Vector((p[a], p[b])) / span * RAIL_PATCH[1] * 0.98
+        l[uvl].uv = uc + (Vector((p[a], p[b])) / span - Vector((0.5, 0.5))) * side
 
 # The other new parts get their own material slot (METAL_SLOT, index 1) and the lenses a glass slot (GLASS_SLOT,
 # index 2), so Unreal can give them separate materials; the original parts keep slot 0, the rifle material.
@@ -666,17 +763,33 @@ for f in new_faces:
         n_metal += 1
 for f in scope_glass:
     f.material_index = glass_idx
-report["materials"] = (f"slot 0 {OB.data.materials[0].name} (original parts; scope mount + bores box-projected into rail patch "
-                       f"{RAIL_PATCH[0].x:.3f},{RAIL_PATCH[0].y:.3f}, {len(rail_parts)} faces), "
+report["materials"] = (f"slot 0 {OB.data.materials[0].name} (original parts; scope mount + bores box-projected into the UVs of a "
+                       f"{rail_face.calc_area():.2f} cm2 rail side face at uv {uc.x:.3f},{uc.y:.3f}, square {side:.4f}; {len(rail_parts)} faces), "
                        f"slot {metal_idx} {METAL_SLOT} ({n_metal} faces), slot {glass_idx} {GLASS_SLOT} "
                        f"({len(scope_glass)} lens faces)")
 
 # ---------------------------------------------------------------- write back
 bm.normal_update()
+# The mirrored rail end copied the imported custom normals, which are stored relative to each corner's own frame and
+# so come out wrong on mirrored geometry: mark its faces so their corners fall back to automatic normals below.
+dup_layer = bm.faces.layers.int.new("mirror_dup")
+for f in dup_f:
+    if f.is_valid:
+        f[dup_layer] = 1
 bm.transform(TO_RIG.inverted())
 bm.to_mesh(OB.data)
 bm.free()
 OB.data.update()
+_me = OB.data
+_flags = [0] * len(_me.polygons)
+_me.attributes["mirror_dup"].data.foreach_get("value", _flags)
+_cn = [tuple(c.vector) for c in _me.corner_normals]
+for p in _me.polygons:
+    if _flags[p.index]:
+        for li in p.loop_indices:
+            _cn[li] = (0.0, 0.0, 0.0)         # zero = automatic normal
+_me.normals_split_custom_set(_cn)
+_me.attributes.remove(_me.attributes["mirror_dup"])
 SOCKETS = {  # sockets whose geometry moved (UE socket values: x fwd, y RIGHT, z up, relative to the bone)
     "Muzzle (Barrel)": (round(x1 - CASING_X1, 3), 0.0, round(AXIS_Z - 8.93, 3)),
     "AimSocket (Grip)": (0.0, 0.0, SCOPE_AXIS_Z),  # sight line now runs down the scope axis
