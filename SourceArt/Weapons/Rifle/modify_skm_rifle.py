@@ -49,7 +49,8 @@ PORT_HOLE_SEG = 16             # segments around each hole
 SCOPE_X0 = -0.8                # scope rear (eyepiece) end
 SCOPE_LEN = 11.5               # scope length; the objective bell faces the muzzle
 SCOPE_AXIS_Z = 16.0            # scope axis height (rail top is 13.99)
-METAL_SLOT = "M_Blaster_Metal"  # material slot for every part this script adds
+METAL_SLOT = "M_Blaster_Metal"  # material slot for the parts this script adds (barrel, hinge, scope body, caps)
+GLASS_SLOT = "M_Blaster_Glass"  # material slot for the scope lenses
 FRONT_SIGHT_X0 = 30.0          # parts of the front sight in front of this that stand above the rail are cut flush
 MAG_TOP_Z = 1.1                # top of the magazine where it entered the old (bottom) well
 
@@ -562,13 +563,45 @@ rs_top = max(bounds(c)[1].z for c in rear_sight)
 bmesh.ops.delete(bm, geom=[v for c in rear_sight for v in c], context="VERTS")
 
 xb, xf, sz = SCOPE_X0, SCOPE_X0 + SCOPE_LEN, SCOPE_AXIS_Z
+# Each end is open: a rim, a lens retaining step, then a bore running back into the tube to a closed back wall. The
+# bore (the "inside") gets the rail's matte black; a domed glass lens (GLASS_SLOT) sits in the bore just behind the rim,
+# so the lens reads as tinted glass with depth behind it.
+EYE_R, OBJ_R = 0.74, 1.12            # bore radii behind the lens retaining steps
+EYE_LENS_X, OBJ_LENS_X = xb + 0.355, xf - 0.355  # just in front of each retaining step
 scope_prof = [
-    (xb + 0.3, 0.0), (xb + 0.3, 0.78), (xb, 0.84), (xb, 0.98), (xb + 0.08, 1.08), (xb + 0.25, 1.14),  # eyepiece
+    (xb + 1.4, 0.0), (xb + 1.4, EYE_R), (xb + 0.36, EYE_R), (xb + 0.36, 0.8), (xb + 0.04, 0.82),     # eyepiece bore
+    (xb, 0.86), (xb, 0.98), (xb + 0.08, 1.08), (xb + 0.25, 1.14),                                   # eyepiece rim
     (xb + 0.5, 1.15), (xb + 3.4, 1.15), (xb + 3.5, 1.23), (xb + 3.9, 1.23), (xb + 4.0, 1.15),       # body + rib
     (xb + 4.25, 1.15), (xb + 4.9, 0.86), (xb + 6.6, 0.86),                                          # waist
     (xb + 7.6, 1.0), (xb + 8.6, 1.35), (xb + 9.3, 1.5), (xf - 0.3, 1.5),                            # objective bell
-    (xf - 0.08, 1.46), (xf, 1.36), (xf, 1.2), (xf - 0.35, 1.2), (xf - 0.35, 0.0)]                   # recessed lens
-scope = lathe(scope_prof, G_GRIP, seg=48, axis_z=sz, sharp_deg=40)
+    (xf - 0.08, 1.46), (xf, 1.36), (xf, 1.22), (xf - 0.36, 1.2), (xf - 0.36, OBJ_R),                # objective rim
+    (xf - 1.9, OBJ_R), (xf - 1.9, 0.0)]                                                             # objective bore
+scope_all = lathe(scope_prof, G_GRIP, seg=48, axis_z=sz, sharp_deg=40)
+BORES = ((xb + 0.36, xb + 1.4, EYE_R), (xf - 1.9, xf - 0.36, OBJ_R))  # (x from, x to, radius) behind each lens step
+
+
+def in_bore(v):
+    r = math.hypot(v.co.y, v.co.z - sz)
+    return any(x0_ - 1e-3 <= v.co.x <= x1_ + 1e-3 and r <= rb + 1e-3 for x0_, x1_, rb in BORES)
+
+
+scope_bore = [f for f in scope_all if all(in_bore(v) for v in f.verts)]   # the scope's inside
+bore_set = set(scope_bore)
+scope = [f for f in scope_all if f not in bore_set]
+
+
+def lens(x_rim, r, dome, facing):
+    """Domed glass disc in the bore at x_rim, bulging `dome` towards `facing` (-1 eyepiece, +1 objective)."""
+    prof = [(x_rim + facing * dome * (1 - (k / 6) ** 2), r * k / 6) for k in range(7)]
+    prof[0] = (prof[0][0], 0.0)
+    fs = lathe(prof, G_GRIP, seg=48, axis_z=sz, sharp_deg=80)
+    if sum(f.normal.x for f in fs) * facing < 0:   # lathe picks a side for an open disc: face it out of the scope
+        for f in fs:
+            f.normal_flip()
+    return fs
+
+
+scope_glass = lens(EYE_LENS_X, 0.8, 0.06, -1) + lens(OBJ_LENS_X, 1.2, 0.08, 1)  # sized to the rim wall at the step
 # two ring mounts: a band round the tube on a block down to the base plate
 mount_faces = []
 base_top = rail_top + 0.4
@@ -584,7 +617,7 @@ bx0, bx1, notch_x1, notch_z = 0.35, xb + 6.7, 1.75, rail_top - 2.09
 mount_faces += slab([(bx0, notch_z), (notch_x1, notch_z), (notch_x1, rail_top - 0.25), (bx1, rail_top - 0.25),
                      (bx1 + 0.3, base_top - 0.15), (bx1, base_top), (bx0 + 0.3, base_top), (bx0, base_top - 0.3)],
                     -1.42, 1.42, G_GRIP, bevel=0.05)
-new_faces += scope + mount_faces
+new_faces += scope
 report["scope"] = (f"rear sight removed ({rs_n} verts, {len(rear_sight)} parts, was up to z {rs_top:.2f}); scope x {xb}..{xf}, "
                    f"axis z {sz}, objective r 1.5, mounts at x {xb + 2.1:.2f} / {xb + 5.75:.2f}")
 
@@ -596,22 +629,42 @@ for i, (p, _) in enumerate(uv_src):
     kd.insert(p, i)
 kd.balance()
 PLAIN_UV = uv_src[kd.find(Vector((26.0, 2.6, 10.3)))[1]][1]
-for f in new_faces:
+for f in new_faces + scope_glass:
     for l in f.loops:
         l[uvl].uv = PLAIN_UV
 
-# The new parts get their own material slot (METAL_SLOT, index 1) so Unreal can give them a separate material; the
-# original parts keep slot 0, the rifle material.
-if METAL_SLOT not in OB.data.materials:
-    OB.data.materials.append(bpy.data.materials.get(METAL_SLOT) or bpy.data.materials.new(METAL_SLOT))
+# The scope mount and the scope's bores stay on the rifle material (slot 0), textured with the texel at the middle of
+# the rail's biggest flat side face, so they take the rail's own matte black instead of the shiny metal.
+added = set(new_faces) | set(mount_faces) | set(scope_bore) | set(scope_glass)
+bm.normal_update()  # bm.transform(TO_RIG) left the imported normals in the old frame
+rail_sides = [f for f in bm.faces if f.is_valid and f not in added and f.material_index == 0
+              and 8.0 < f.calc_center_median().x < 18.0 and rail_top - 1.2 < f.calc_center_median().z < rail_top
+              and abs(f.normal.y) > 0.95]
+rail_face = max(rail_sides, key=lambda f: f.calc_area())
+RAIL_UV = sum((l[uvl].uv for l in rail_face.loops), Vector((0.0, 0.0))) / len(rail_face.loops)
+for f in mount_faces + scope_bore:
+    f.material_index = 0
+    for l in f.loops:
+        l[uvl].uv = RAIL_UV
+
+# The other new parts get their own material slot (METAL_SLOT, index 1) and the lenses a glass slot (GLASS_SLOT,
+# index 2), so Unreal can give them separate materials; the original parts keep slot 0, the rifle material.
+for slot in (METAL_SLOT, GLASS_SLOT):
+    if slot not in OB.data.materials:
+        OB.data.materials.append(bpy.data.materials.get(slot) or bpy.data.materials.new(slot))
 metal_idx = list(OB.data.materials.keys()).index(METAL_SLOT)
+glass_idx = list(OB.data.materials.keys()).index(GLASS_SLOT)
 n_metal = 0
 for f in new_faces:
     if f.is_valid:
         f.material_index = metal_idx
         n_metal += 1
-report["materials"] = (f"slot 0 {OB.data.materials[0].name} (original parts), slot {metal_idx} {METAL_SLOT} "
-                       f"({n_metal} faces: barrel, hinge, scope, caps, plates)")
+for f in scope_glass:
+    f.material_index = glass_idx
+report["materials"] = (f"slot 0 {OB.data.materials[0].name} (original parts; scope mount + bores use rail texel "
+                       f"{RAIL_UV.x:.3f},{RAIL_UV.y:.3f} from a {rail_face.calc_area():.2f} cm2 rail side face), "
+                       f"slot {metal_idx} {METAL_SLOT} ({n_metal} faces), slot {glass_idx} {GLASS_SLOT} "
+                       f"({len(scope_glass)} lens faces)")
 
 # ---------------------------------------------------------------- write back
 bm.normal_update()
