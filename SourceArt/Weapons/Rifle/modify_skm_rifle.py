@@ -790,6 +790,84 @@ mount_faces += cyl_y(knob_x, knob_z, 0.36, jaw_out - 0.02, jaw_out + 0.22, G_GRI
 for s in (1, -1):                                                                           # block cross bolt
     y0_, y1_ = sorted((s * (blk_w - 0.02), s * (blk_w + 0.08)))
     mount_faces += cyl_y(mount_cx, (clamp_top + blk_top) / 2, 0.2, y0_, y1_, G_GRIP, seg=20)
+# Scope detail, on top of the unchanged body: a knurled focus ring on the eyepiece body, knurling on the power ring,
+# a turret housing round the middle of the waist (over the mount), elevation (top) and windage (right) turrets with
+# knurled caps, and a thin seam ring on the objective bell.
+
+
+def turned(c, axis, prof, ribs=0, depth=0.0, seg=48, bone=G_GRIP):
+    """Closed solid of revolution about `axis` ('x', 'y', 'z', or '-y') through c. prof = [(h, r, knurled)];
+    knurled rings alternate r / r - depth around the axis (ribs ridges). Rings with r == 0 close to a pole."""
+    n = ribs * 2 if ribs else seg
+    sgn = -1.0 if axis.startswith("-") else 1.0
+    ax = axis[-1]
+    rings = []
+    for h, r, kn in prof:
+        if r <= 1e-6:
+            rings.append([None])
+            continue
+        ring = []
+        for i in range(n):
+            t = 2 * math.pi * i / n
+            rr = r - depth if (kn and i % 2) else r
+            a, b, hh = rr * math.cos(t), rr * math.sin(t), sgn * h
+            p = {"x": (c.x + hh, c.y + a, c.z + b), "y": (c.x + a, c.y + hh, c.z + b), "z": (c.x + a, c.y + b, c.z + hh)}[ax]
+            ring.append(bm.verts.new(p))
+        rings.append(ring)
+    for k, ring in enumerate(rings):                     # poles
+        if ring == [None]:
+            h = sgn * prof[k][0]
+            p = {"x": (c.x + h, c.y, c.z), "y": (c.x, c.y + h, c.z), "z": (c.x, c.y, c.z + h)}[ax]
+            rings[k] = [bm.verts.new(p)]
+    fs = []
+    for a_, b_ in zip(rings, rings[1:]):
+        for i in range(n):
+            j = (i + 1) % n
+            if len(a_) == 1:
+                fs.append(bm.faces.new((a_[0], b_[j], b_[i])))
+            elif len(b_) == 1:
+                fs.append(bm.faces.new((a_[i], a_[j], b_[0])))
+            else:
+                fs.append(bm.faces.new((a_[i], a_[j], b_[j], b_[i])))
+    for v in {v for f in fs for v in f.verts}:
+        v[deform][bone] = 1.0
+    bmesh.ops.recalc_face_normals(bm, faces=fs)
+    for f in fs:
+        f.normal_update()
+        f.smooth = not ribs                              # knurling reads crisper flat-shaded
+    for e in {e for f in fs for e in f.edges}:
+        if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(35):
+            e.smooth = False
+    return fs
+
+
+SC = Vector((0.0, 0.0, sz))
+detail = []
+# focus ring on the eyepiece body (body radius 1.15)
+detail += turned(SC + Vector((xb + 0.9, 0, 0)), "x", [(0.0, 1.1, False), (0.0, 1.17, False), (0.08, 1.22, True),
+                                                       (1.22, 1.22, True), (1.3, 1.17, False), (1.3, 1.1, False)],
+                 ribs=36, depth=0.045)
+# knurling over the power ring (rib r 1.23, x xb+3.5..3.9)
+detail += turned(SC + Vector((xb + 3.5, 0, 0)), "x", [(0.0, 1.2, False), (0.02, 1.27, True), (0.38, 1.27, True),
+                                                       (0.4, 1.2, False)], ribs=40, depth=0.06)
+# thin seam rings: behind the eyepiece rim, and on the objective bell (r 1.5)
+detail += turned(SC + Vector((xb + 0.55, 0, 0)), "x", [(0.0, 1.12, False), (0.0, 1.18, False), (0.1, 1.18, False),
+                                                        (0.1, 1.12, False)])
+detail += turned(SC + Vector((xf - 1.35, 0, 0)), "x", [(0.0, 1.47, False), (0.0, 1.54, False), (0.14, 1.54, False),
+                                                        (0.14, 1.47, False)])
+# turret housing round the waist (r 0.86), centred over the mount
+detail += turned(SC + Vector((mount_cx - 0.65, 0, 0)), "x", [(0.0, 0.84, False), (0.0, 0.92, False), (0.12, 1.02, False),
+                                                              (1.18, 1.02, False), (1.3, 0.92, False), (1.3, 0.84, False)])
+# turrets: a plain base out of the housing, a wider knurled cap, a flat top with a centre screw
+turret = [(0.6, 0.0, False), (0.6, 0.4, False), (1.18, 0.4, False), (1.18, 0.5, False), (1.24, 0.54, True),
+          (1.52, 0.54, True), (1.58, 0.5, False), (1.58, 0.0, False)]
+for axis in ("z", "-y"):
+    detail += turned(SC + Vector((mount_cx, 0, 0)), axis, turret, ribs=22, depth=0.05)
+    detail += turned(SC + Vector((mount_cx, 0, 0)), axis, [(1.57, 0.0, False), (1.57, 0.16, False), (1.63, 0.16, False),
+                                                           (1.63, 0.0, False)], seg=16)
+new_faces += detail
+report["scope detail"] = f"{len(detail)} faces: focus ring, power ring knurl, 2 seam rings, turret housing, 2 turrets"
+
 new_faces += scope + mount_faces                     # the mount takes the scope body's metal material
 report["scope"] = (f"rear sight removed ({rs_n} verts, {len(rear_sight)} parts, was up to z {rs_top:.2f}); scope x {xb}..{xf}, "
                    f"axis z {sz}, objective r 1.5; ACOG-style mount centred at x {mount_cx:.2f}: clamp x "
