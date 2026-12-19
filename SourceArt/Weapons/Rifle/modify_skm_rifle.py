@@ -322,8 +322,11 @@ def hull2d(pts):
 front_pts = [(round(v.co.y, 3), round(v.co.z, 3)) for v in front_cut_verts if v.is_valid
              and v.co.z > AXIS_Z - CASING_TOP_ABOVE_AXIS - 0.2]
 outline = hull2d(front_pts)
-pf = [bm.verts.new((casing_front - 0.4, y, z)) for y, z in outline]
-pb_ = [bm.verts.new((casing_front + 0.06, y, z)) for y, z in outline]
+# The plate sits wholly in front of the cut: if it reached back into the casing, its side walls would lie on the
+# casing's own walls and z-fight with them.
+PLATE_X0, PLATE_X1 = casing_front + 0.005, casing_front + 0.46
+pf = [bm.verts.new((PLATE_X0, y, z)) for y, z in outline]
+pb_ = [bm.verts.new((PLATE_X1, y, z)) for y, z in outline]
 plate = [bm.faces.new(pf[::-1]), bm.faces.new(pb_)]
 n = len(outline)
 plate += [bm.faces.new((pf[i], pf[(i + 1) % n], pb_[(i + 1) % n], pb_[i])) for i in range(n)]
@@ -337,7 +340,7 @@ report["casing front plate"] = f"{n}-point outline"
 x0, x1 = casing_front - 1.0, MUZZLE_X
 R = BARREL_R
 # The exposed tube (casing_front .. muzzle lip) gets extra rings so the port cuts stay small and shade cleanly.
-tube_x = [x0, casing_front + 0.2]
+tube_x = [x0, PLATE_X1 + 0.2]
 while tube_x[-1] + PORT_RING_STEP < x1 - 1.3:
     tube_x.append(tube_x[-1] + PORT_RING_STEP)
 prof = [(x0, 0.0)] + [(x, R) for x in tube_x] + [
@@ -351,7 +354,7 @@ lathe(prof, G_BARREL, seg=PORT_SEG, sharp_deg=50, target=tb)
 # Staggered rows of blind round holes over the upper two thirds of the exposed barrel (the underbarrel hides the rest
 # half), keeping PORT_CLEAR (1 in) plain at both ends: behind the first port is the casing face, in front of the
 # last is the muzzle. Drilled with an exact boolean on a temporary object, then copied into bm as Barrel geometry.
-px0, px1 = casing_front + PORT_CLEAR + PORT_R, x1 - PORT_CLEAR - PORT_R
+px0, px1 = PLATE_X1 + PORT_CLEAR + PORT_R, x1 - PORT_CLEAR - PORT_R  # 1 in clear in front of the casing plate
 n_cols = int((px1 - px0) / PORT_PITCH) + 1
 pitch = (px1 - px0) / (n_cols - 1)
 cut = bmesh.new()
@@ -398,7 +401,7 @@ for e in {e for f in bar for e in f.edges}:
         e.smooth = False
 new_faces += bar
 report["ports"] = (f"{ports} ports (r {PORT_R}, {len(PORT_ANGLES)} rows x ~{n_cols}) on x {px0 - PORT_R:.2f}..{px1 + PORT_R:.2f}; "
-                   f"barrel exposed x {casing_front:.2f}..{x1:.2f}")
+                   f"barrel exposed x {PLATE_X1:.2f}..{x1:.2f}")
 
 # ---------------------------------------------------------------- 5. rear: round tube stub continuing the barrel axis
 rx0, rx1 = CUT_X + 2.0, CUT_X - REAR_LEN

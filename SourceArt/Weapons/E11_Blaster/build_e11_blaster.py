@@ -2,7 +2,7 @@
 
 Run inside Blender with SK_Rifle.fbx imported (unit scale 0.01, automatic bone orientation OFF), armature object `Root`:
 
-    exec(open(r"E:/source/repos/.unreal/ThirdPersonShooter5_8/SourceArt/Weapons/Rifle/build_e11_blaster.py").read())
+    exec(open(r"E:/source/repos/.unreal/ThirdPersonShooter5_8/SourceArt/Weapons/E11_Blaster/build_e11_blaster.py").read())
 
 Everything is modelled in rig space (cm): x forward, y left, z up, origin = Grip bone (the right hand's socket).
 The bones and their rest poses are untouched, so SK_Rifle's sockets (Muzzle on Barrel, hand_l, AimSocket, ShellEject)
