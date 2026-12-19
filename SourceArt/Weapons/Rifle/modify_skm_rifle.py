@@ -633,19 +633,24 @@ for f in new_faces + scope_glass:
     for l in f.loops:
         l[uvl].uv = PLAIN_UV
 
-# The scope mount and the scope's bores stay on the rifle material (slot 0), textured with the texel at the middle of
-# the rail's biggest flat side face, so they take the rail's own matte black instead of the shiny metal.
-added = set(new_faces) | set(mount_faces) | set(scope_bore) | set(scope_glass)
+# The scope mount and the scope's bores stay on the rifle material (slot 0) so they take the rail's matte black
+# instead of the shiny metal. They are box-projected into RAIL_PATCH, a 5-texel square of T_Rifle_D/_AORM/_N that
+# matches the rail (diffuse 0.19 grey, AO ~1, roughness ~0.61, flat normal) and is even across its area. Collapsing
+# their UVs onto one texel instead gave zero-area UVs, so Unreal could not build tangents and the normal map tilted
+# the normals at random, which rendered them glossy black.
+RAIL_PATCH = (Vector((0.0547, 0.9531)), 5 / 256)          # corner (u, v) and size of the square, in UV units
 bm.normal_update()  # bm.transform(TO_RIG) left the imported normals in the old frame
-rail_sides = [f for f in bm.faces if f.is_valid and f not in added and f.material_index == 0
-              and 8.0 < f.calc_center_median().x < 18.0 and rail_top - 1.2 < f.calc_center_median().z < rail_top
-              and abs(f.normal.y) > 0.95]
-rail_face = max(rail_sides, key=lambda f: f.calc_area())
-RAIL_UV = sum((l[uvl].uv for l in rail_face.loops), Vector((0.0, 0.0))) / len(rail_face.loops)
-for f in mount_faces + scope_bore:
+rail_parts = [f for f in mount_faces + scope_bore if f.is_valid]
+span = max(max(v.co[i] for f in rail_parts for v in f.verts) - min(v.co[i] for f in rail_parts for v in f.verts)
+           for i in range(3))
+lo = Vector([min(v.co[i] for f in rail_parts for v in f.verts) for i in range(3)])
+for f in rail_parts:
     f.material_index = 0
+    ax = max(range(3), key=lambda i: abs(f.normal[i]))     # project along the face's dominant axis
+    a, b = [i for i in range(3) if i != ax]
     for l in f.loops:
-        l[uvl].uv = RAIL_UV
+        p = l.vert.co - lo
+        l[uvl].uv = RAIL_PATCH[0] + Vector((p[a], p[b])) / span * RAIL_PATCH[1] * 0.98
 
 # The other new parts get their own material slot (METAL_SLOT, index 1) and the lenses a glass slot (GLASS_SLOT,
 # index 2), so Unreal can give them separate materials; the original parts keep slot 0, the rifle material.
@@ -661,8 +666,8 @@ for f in new_faces:
         n_metal += 1
 for f in scope_glass:
     f.material_index = glass_idx
-report["materials"] = (f"slot 0 {OB.data.materials[0].name} (original parts; scope mount + bores use rail texel "
-                       f"{RAIL_UV.x:.3f},{RAIL_UV.y:.3f} from a {rail_face.calc_area():.2f} cm2 rail side face), "
+report["materials"] = (f"slot 0 {OB.data.materials[0].name} (original parts; scope mount + bores box-projected into rail patch "
+                       f"{RAIL_PATCH[0].x:.3f},{RAIL_PATCH[0].y:.3f}, {len(rail_parts)} faces), "
                        f"slot {metal_idx} {METAL_SLOT} ({n_metal} faces), slot {glass_idx} {GLASS_SLOT} "
                        f"({len(scope_glass)} lens faces)")
 
