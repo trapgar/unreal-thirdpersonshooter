@@ -9,12 +9,38 @@
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "Messages/GameplayVerbMessage.h"
 #include "Kismet/KismetMathLibrary.h"
+#include "TimerManager.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(GameplayAbility_RangedWeapon_Fire)
 
 UE_DEFINE_GAMEPLAY_TAG(TAG_Gameplay_Message_Weapon_Fired, "Gameplay.Message.Weapon.Fired");
 
 static const FName NAME_Muzzle(TEXT("Muzzle"));
+
+/**
+ * Keeps Tags on the ASC for Duration seconds. GA_Weapon_Fire ends in the frame it activates, so on their own the
+ * ability's ActivationOwnedTags (Event.Movement.WeaponFire) are gone again before the anim instance updates, and it
+ * never raises the weapon to the aim pose while moving. Loose tags are counted, so each shot undoes only its own
+ * and overlapping holds during automatic fire keep the tags on without a gap.
+ */
+static void HoldOwnedTagsUntilNextShot(UAbilitySystemComponent* ASC, const FGameplayTagContainer& Tags, float Duration)
+{
+	UWorld* World = ASC ? ASC->GetWorld() : nullptr;
+
+	if (!World || Tags.IsEmpty())
+	{
+		return;
+	}
+
+	ASC->AddLooseGameplayTags(Tags);
+
+	// Bound to the ASC, not the ability: unequipping removes the ability, and the tags must still be cleared
+	FTimerHandle UnusedHandle;
+	World->GetTimerManager().SetTimer(UnusedHandle, FTimerDelegate::CreateWeakLambda(ASC, [ASC, Tags]()
+	{
+		ASC->RemoveLooseGameplayTags(Tags);
+	}), Duration, false);
+}
 
 void UGameplayAbility_RangedWeapon_Fire::OnGiveAbility(const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilitySpec& Spec)
 {
@@ -90,6 +116,8 @@ void UGameplayAbility_RangedWeapon_Fire::ActivateAbility(const FGameplayAbilityS
 {
 	if (CommitAbility(Handle, ActorInfo, ActivationInfo, nullptr))
 	{
+		HoldOwnedTagsUntilNextShot(ActorInfo->AbilitySystemComponent.Get(), ActivationOwnedTags, GetAssociatedWeapon()->GetFireInterval());
+
 		Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
 
 		URangedWeaponItemInstance* RangedWeapon = GetAssociatedWeapon();
