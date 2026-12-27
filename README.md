@@ -31,7 +31,8 @@ This will prevent Code from searching the entire Unreal Engine source, which is 
 - shotgun crashes the engine if you shoot 2 silhouettes in quick succession
     - Tracked this down to `GCNL_Character_Damaged` for the `Select & Queue Admin` func - think the multiple hits so close are breaking something?
 - Add a check for IsPlayingAnim for the Feed Widgets before the queue up a new one
-- Assets & anims for E-11
+- Anims for E-11, verify what ammo type blaster uses
+- Verify throwing a grenade launches the grenade from the hand, not the chest
 
 ## Developer Notes
 - [sym.gg](https://sym.gg) for weapon balancing stats
