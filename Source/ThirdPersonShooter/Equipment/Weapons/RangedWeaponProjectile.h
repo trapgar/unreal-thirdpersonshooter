@@ -16,6 +16,7 @@ class UProjectileMovementComponent;
 class USphereComponent;
 class URangedWeaponItemInstance;
 class UNiagaraComponent;
+class UNiagaraSystem;
 
 /**
  * ARangedWeaponProjectile
@@ -61,9 +62,9 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="Default")
 	TObjectPtr<UNiagaraComponent> ImpactDecal;
 
-	/** VFX to spawn on projectile impact (sparks, etc) */
-	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="Default")
-	TObjectPtr<UNiagaraComponent> ImpactSystem;
+	/** Decal system the impact cue spawns in place of the default bullet hole. Leave empty to use the bullet hole. */
+	UPROPERTY(BlueprintReadOnly, EditDefaultsOnly, Category="Default")
+	TObjectPtr<UNiagaraSystem> ImpactDecalSystem;
 
 public:
 
