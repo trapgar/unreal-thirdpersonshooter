@@ -23,7 +23,7 @@ void UCustomGameFeaturePolicy::InitGameFeatureManager()
 	UGameFeaturesSubsystem& Subsystem = UGameFeaturesSubsystem::Get();
 	for (UObject* Observer : Observers)
 	{
-		Subsystem.AddObserver(Observer);
+		Subsystem.AddObserver(Observer, UGameFeaturesSubsystem::EObserverPluginStateUpdateMode::CurrentAndFuture);
 	}
 
 	Super::InitGameFeatureManager();
@@ -56,11 +56,6 @@ void UCustomGameFeaturePolicy::GetGameFeatureLoadingMode(bool& bLoadClientData, 
 	// Editor will load both, this can cause hitching as the bundles are set to not preload in editor
 	bLoadClientData = !IsRunningDedicatedServer();
 	bLoadServerData = !IsRunningClientOnly();
-}
-
-bool UCustomGameFeaturePolicy::IsPluginAllowed(const FString& PluginURL) const
-{
-	return Super::IsPluginAllowed(PluginURL);
 }
 
 #include "AbilitySystemGlobals.h"
