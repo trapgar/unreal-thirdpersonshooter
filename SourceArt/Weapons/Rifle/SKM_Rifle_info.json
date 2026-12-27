@@ -1,0 +1,90 @@
+{
+ "export_ok": true,
+ "skeleton": "/Game/Items/Weapons/Rifle/Mesh/SK_Rifle_Skeleton.SK_Rifle_Skeleton",
+ "sockets": {
+  "Muzzle": {
+   "bone": "Barrel",
+   "loc": [
+    31.294951603100753,
+    1.605300873513179e-12,
+    1.1617079920256401e-07
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "ShellEject": {
+   "bone": "Root",
+   "loc": [
+    12.04909610748291,
+    3.50150465965271,
+    8.227566719055176
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "ShellEject_0": {
+   "bone": "Root",
+   "loc": [
+    12.04909610748291,
+    2.1254489421844482,
+    8.227566719055176
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "AimSocket": {
+   "bone": "Grip",
+   "loc": [
+    -2.077438104991511e-07,
+    -1.45680749248098e-12,
+    16.561064318601545
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "hand_r": {
+   "bone": "Grip",
+   "loc": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "hand_l": {
+   "bone": "Barrel",
+   "loc": [
+    -8.914183543181943,
+    3.1104214754866057,
+    -3.9469148330679644
+   ],
+   "rot_pyr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "materials": [
+  {
+   "slot": "lambert3",
+   "mat": "/Game/Items/Weapons/Rifle/Materials/MI_Weapon_Rifle.MI_Weapon_Rifle"
+  }
+ ]
+}
