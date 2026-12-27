@@ -50,7 +50,7 @@ private:
 	void QueryInteractables();
 
 	float InteractionScanRange = 100;
-	float InteractionScanRate = 0.100;
+	float InteractionScanRate = 0.1f;
 
 	FTimerHandle QueryTimerHandle;
 	FDelegateHandle Handle_AvatarControllerChanged;
