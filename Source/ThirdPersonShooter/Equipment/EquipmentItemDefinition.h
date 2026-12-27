@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Kismet/BlueprintFunctionLibrary.h"
+#include "Components/PrimitiveComponent.h"
 #include "GameplayAbilities/ModularAbilitySet.h"
 
 #include "EquipmentItemDefinition.generated.h"
@@ -78,4 +79,9 @@ class UEquipmentFunctionLibrary : public UBlueprintFunctionLibrary
 
 	UFUNCTION(BlueprintCallable, meta=(DeterminesOutputType=FragmentClass))
 	static const UEquipmentItemFragment* FindItemDefinitionFragment(UEquipmentItemDefinition* ItemDef, TSubclassOf<UEquipmentItemFragment> FragmentClass);
+
+	// Sets the first person primitive type on each component, skipping any that are gone. An equipment ability can end
+	// after the equipment's actors were destroyed: a swap made by another ability delays the old abilities' removal.
+	UFUNCTION(BlueprintCallable, Category=Equipment)
+	static void SetFirstPersonPrimitiveTypeOnValid(const TArray<UPrimitiveComponent*>& Components, EFirstPersonPrimitiveType Type);
 };

@@ -39,3 +39,14 @@ const UEquipmentItemFragment *UEquipmentFunctionLibrary::FindItemDefinitionFragm
 	}
 	return nullptr;
 }
+
+void UEquipmentFunctionLibrary::SetFirstPersonPrimitiveTypeOnValid(const TArray<UPrimitiveComponent*>& Components, EFirstPersonPrimitiveType Type)
+{
+	for (UPrimitiveComponent* Component : Components)
+	{
+		if (IsValid(Component))
+		{
+			Component->SetFirstPersonPrimitiveType(Type);
+		}
+	}
+}

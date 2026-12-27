@@ -3,10 +3,13 @@
 #include "AbilitySystemComponent.h"
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Abilities/Tasks/AbilityTask_WaitDelay.h"
+#include "Abilities/Tasks/AbilityTask_WaitGameplayTag.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Equipment/EquipmentItemInstance.h"
 #include "Equipment/Fragments/EquipmentFragment_AnimationLayers.h"
+#include "Equipment/Weapons/RangedWeaponItemInstance.h"
+#include "Inventory/InventoryItemInstance.h"
 #include "NativeGameplayTags.h"
 #include "ThirdPersonShooterGameplayTags.h"
 
@@ -17,6 +20,13 @@ UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Ability_Type_Action_Reload, "Ability.Type.Acti
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Ability_Weapon_NoFiring, "Ability.Weapon.NoFiring");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Ability_Type_Action_ADS_Scoped, "Ability.Type.Action.ADS.Scoped");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_InputTag_Weapon_Reload, "InputTag.Weapon.Reload");
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Event_Movement_Reload, "Event.Movement.Reload");
+
+// On the inventory item from a shot until the action has been worked, so it survives putting the weapon away
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Equipment_Weapon_NeedsCycling, "Equipment.Weapon.NeedsCycling");
+
+// How often to check whether whatever interrupted the cycle montage is done
+static constexpr float RetryInterval = 0.1f;
 
 UGameplayAbility_RangedWeapon_CycleAction::UGameplayAbility_RangedWeapon_CycleAction(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -31,11 +41,11 @@ UGameplayAbility_RangedWeapon_CycleAction::UGameplayAbility_RangedWeapon_CycleAc
 
 	SetAssetTags(FGameplayTagContainer(TAG_Ability_Type_Action_CycleAction));
 	ActivationOwnedTags.AddTag(TAG_Ability_Weapon_NoFiring);
-	CancelAbilitiesWithTag.AddTag(TAG_Ability_Type_Action_ADS_Scoped);
-	BlockAbilitiesWithTag.AddTag(TAG_Ability_Type_Action_ADS_Scoped);
+	ActivationOwnedTags.AddTag(ThirdPersonShooterGameplayTags::Ability_Weapon_CyclingAction);
 
 	ReloadEventTag = TAG_InputTag_Weapon_Reload;
 	ReloadAbilityTags.AddTag(TAG_Ability_Type_Action_Reload);
+	ScopedADSAbilityTags.AddTag(TAG_Ability_Type_Action_ADS_Scoped);
 }
 
 bool UGameplayAbility_RangedWeapon_CycleAction::ShouldAbilityRespondToEvent(const FGameplayAbilityActorInfo* ActorInfo, const FGameplayEventData* Payload) const
@@ -47,6 +57,21 @@ bool UGameplayAbility_RangedWeapon_CycleAction::ShouldAbilityRespondToEvent(cons
 
 	const UEquipmentFragment_AnimationLayers* Fragment = FindAnimationFragment();
 	return Fragment && Fragment->CycleActionMontage;
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::OnGiveAbility(const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilitySpec& Spec)
+{
+	Super::OnGiveAbility(ActorInfo, Spec);
+
+	// Item stat tags only exist on the server. For a remote player this asks their client to activate.
+	const UInventoryItemInstance* Item = GetAssociatedItem();
+	if (Item && Item->HasStatTag(TAG_Equipment_Weapon_NeedsCycling) && ActorInfo && ActorInfo->IsNetAuthority())
+	{
+		if (UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get())
+		{
+			ASC->TryActivateAbility(Spec.Handle);
+		}
+	}
 }
 
 void UGameplayAbility_RangedWeapon_CycleAction::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
@@ -62,8 +87,14 @@ void UGameplayAbility_RangedWeapon_CycleAction::ActivateAbility(const FGameplayA
 		return;
 	}
 
-	// The last round: open the action, reload, then close it. Hold the reload off until the action is open.
-	const bool bLastRound = TriggerEventData && TriggerEventData->EventMagnitude <= 0.0f;
+	// The last round: open the action, reload, then close it. Hold the reload off until the action is open:
+	// a reload cancels scoped ADS, so the auto-reload would otherwise force the player out of it.
+	// Without a shot to go by (resuming after a weapon swap), count the magazine.
+	bResumed = !TriggerEventData;
+	const UInventoryItemInstance* Item = GetAssociatedItem();
+	const bool bLastRound = bResumed
+		? Item && Item->GetStatTagStackCount(TAG_Equipment_Weapon_Ammunition) <= 0
+		: TriggerEventData->EventMagnitude <= 0.0f;
 	if (bLastRound && Fragment->CycleActionOpenTime > 0.0f)
 	{
 		Phase = EPhase::Opening;
@@ -73,6 +104,26 @@ void UGameplayAbility_RangedWeapon_CycleAction::ActivateAbility(const FGameplayA
 	{
 		Phase = EPhase::Cycling;
 	}
+
+	SetNeedsCycling(true);
+
+	if (bResumed)
+	{
+		// Any ADS still going belongs to the previous weapon
+		OnADSEnded();
+		return;
+	}
+
+	// Fires right away when not aiming
+	UAbilityTask_WaitGameplayTagRemoved* ADSTask = UAbilityTask_WaitGameplayTagRemoved::WaitGameplayTagRemove(
+		this, TAG_Movement_AimingDownSights, nullptr, true);
+	ADSTask->Removed.AddDynamic(this, &ThisClass::OnADSEnded);
+	ADSTask->ReadyForActivation();
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::OnADSEnded()
+{
+	SetScopedADSBlocked(true);
 
 	if (StartDelay > 0.0f)
 	{
@@ -87,12 +138,67 @@ void UGameplayAbility_RangedWeapon_CycleAction::ActivateAbility(const FGameplayA
 
 void UGameplayAbility_RangedWeapon_CycleAction::OnStartDelayFinished()
 {
-	PlayCycleMontage(0.0f);
+	// Let these finish rather than cutting their montage off: the equip montage when resuming, and a manual reload
+	// (which also ends scoped ADS)
+	if (bResumed || IsReloading())
+	{
+		RetryCycleLater();
+		return;
+	}
+
+	StartCycle();
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::RetryCycleLater()
+{
+	UAbilityTask_WaitDelay* RetryTask = UAbilityTask_WaitDelay::WaitDelay(this, RetryInterval);
+	RetryTask->OnFinish.AddDynamic(this, &ThisClass::OnRetryCycle);
+	RetryTask->ReadyForActivation();
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::OnRetryCycle()
+{
+	if (IsReloading() || IsOtherMontagePlaying())
+	{
+		RetryCycleLater();
+		return;
+	}
+
+	StartCycle();
+}
+
+bool UGameplayAbility_RangedWeapon_CycleAction::IsReloading() const
+{
+	const UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	return ASC && ASC->HasMatchingGameplayTag(TAG_Event_Movement_Reload);
+}
+
+bool UGameplayAbility_RangedWeapon_CycleAction::IsOtherMontagePlaying() const
+{
+	const UEquipmentFragment_AnimationLayers* Fragment = FindAnimationFragment();
+	const UAnimMontage* CycleMontage = Fragment ? Fragment->CycleActionMontage.Get() : nullptr;
+	const UAnimInstance* AnimInstance = CurrentActorInfo ? CurrentActorInfo->GetAnimInstance() : nullptr;
+	if (!CycleMontage || !AnimInstance)
+	{
+		return false;
+	}
+
+	// Only montages in the same slot group cut each other off
+	return AnimInstance->MontageInstances.ContainsByPredicate([CycleMontage](const FAnimMontageInstance* Instance)
+	{
+		return Instance && Instance->IsActive() && Instance->Montage != CycleMontage
+			&& Instance->Montage->GetGroupName() == CycleMontage->GetGroupName();
+	});
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::StartCycle()
+{
+	PlayCycleMontage(Phase == EPhase::Closing ? FindAnimationFragment()->CycleActionOpenTime : 0.0f);
 
 	if (Phase == EPhase::Opening)
 	{
 		const float Rate = FMath::Max(MontagePlayRate, UE_KINDA_SMALL_NUMBER);
-		UAbilityTask_WaitDelay* OpenTask = UAbilityTask_WaitDelay::WaitDelay(this, FindAnimationFragment()->CycleActionOpenTime / Rate);
+		OpenTask = UAbilityTask_WaitDelay::WaitDelay(this, FindAnimationFragment()->CycleActionOpenTime / Rate);
 		OpenTask->OnFinish.AddDynamic(this, &ThisClass::OnOpened);
 		OpenTask->ReadyForActivation();
 	}
@@ -139,7 +245,7 @@ void UGameplayAbility_RangedWeapon_CycleAction::OnReloadWaitTimedOut()
 {
 	if (Phase == EPhase::Reloading)
 	{
-		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+		FinishCycle(true);
 	}
 }
 
@@ -189,13 +295,13 @@ void UGameplayAbility_RangedWeapon_CycleAction::PlayCycleMontage(float StartTime
 	MontageTask->OnBlendOut.AddDynamic(this, &ThisClass::OnMontageFinished);
 	MontageTask->OnCompleted.AddDynamic(this, &ThisClass::OnMontageFinished);
 	MontageTask->OnInterrupted.AddDynamic(this, &ThisClass::OnMontageInterrupted);
-	MontageTask->OnCancelled.AddDynamic(this, &ThisClass::OnMontageInterrupted);
+	MontageTask->OnCancelled.AddDynamic(this, &ThisClass::OnMontageFailedToPlay);
 	MontageTask->ReadyForActivation();
 }
 
 void UGameplayAbility_RangedWeapon_CycleAction::OnMontageFinished()
 {
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+	FinishCycle(false);
 }
 
 void UGameplayAbility_RangedWeapon_CycleAction::OnMontageInterrupted()
@@ -206,7 +312,45 @@ void UGameplayAbility_RangedWeapon_CycleAction::OnMontageInterrupted()
 		return;
 	}
 
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+	if (OpenTask)
+	{
+		OpenTask->EndTask();
+		OpenTask = nullptr;
+	}
+
+	// The action hasn't been worked yet: keep firing blocked and try again after whatever cut in. If the ability is
+	// being cancelled, ending it cleans this task up.
+	RetryCycleLater();
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::OnMontageFailedToPlay()
+{
+	// Retrying wouldn't help, and firing would stay blocked for good
+	FinishCycle(true);
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::FinishCycle(bool bWasCancelled)
+{
+	SetNeedsCycling(false);
+	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, bWasCancelled);
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::SetNeedsCycling(bool bNeedsCycling)
+{
+	UInventoryItemInstance* Item = GetAssociatedItem();
+	if (!Item || !CurrentActorInfo || !CurrentActorInfo->IsNetAuthority() || Item->HasStatTag(TAG_Equipment_Weapon_NeedsCycling) == bNeedsCycling)
+	{
+		return;
+	}
+
+	if (bNeedsCycling)
+	{
+		Item->AddStatTagStack(TAG_Equipment_Weapon_NeedsCycling, 1);
+	}
+	else
+	{
+		Item->RemoveStatTagStack(TAG_Equipment_Weapon_NeedsCycling, 1);
+	}
 }
 
 void UGameplayAbility_RangedWeapon_CycleAction::EndAbility(const FGameplayAbilitySpecHandle Handle,
@@ -217,7 +361,9 @@ void UGameplayAbility_RangedWeapon_CycleAction::EndAbility(const FGameplayAbilit
 )
 {
 	SetReloadsBlocked(false);
+	SetScopedADSBlocked(false);
 	UnbindMontageEvents(ActorInfo);
+	OpenTask = nullptr;
 	Phase = EPhase::Idle;
 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
@@ -225,7 +371,17 @@ void UGameplayAbility_RangedWeapon_CycleAction::EndAbility(const FGameplayAbilit
 
 void UGameplayAbility_RangedWeapon_CycleAction::SetReloadsBlocked(bool bBlocked)
 {
-	if (bBlocked == bReloadsBlocked || ReloadAbilityTags.IsEmpty())
+	SetAbilitiesBlocked(ReloadAbilityTags, bBlocked, bReloadsBlocked);
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::SetScopedADSBlocked(bool bBlocked)
+{
+	SetAbilitiesBlocked(ScopedADSAbilityTags, bBlocked, bScopedADSBlocked);
+}
+
+void UGameplayAbility_RangedWeapon_CycleAction::SetAbilitiesBlocked(const FGameplayTagContainer& Tags, bool bBlocked, bool& bCurrentlyBlocked)
+{
+	if (bBlocked == bCurrentlyBlocked || Tags.IsEmpty())
 	{
 		return;
 	}
@@ -234,13 +390,13 @@ void UGameplayAbility_RangedWeapon_CycleAction::SetReloadsBlocked(bool bBlocked)
 	{
 		if (bBlocked)
 		{
-			ASC->BlockAbilitiesWithTags(ReloadAbilityTags);
+			ASC->BlockAbilitiesWithTags(Tags);
 		}
 		else
 		{
-			ASC->UnBlockAbilitiesWithTags(ReloadAbilityTags);
+			ASC->UnBlockAbilitiesWithTags(Tags);
 		}
-		bReloadsBlocked = bBlocked;
+		bCurrentlyBlocked = bBlocked;
 	}
 }
 
