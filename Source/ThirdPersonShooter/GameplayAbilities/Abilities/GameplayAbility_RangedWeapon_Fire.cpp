@@ -87,6 +87,19 @@ bool UGameplayAbility_RangedWeapon_Fire::CanActivateAbility(const FGameplayAbili
 		return false;
 	}
 
+	// The cycle ability also owns Ability.Weapon.NoFiring, but B_RangedWeapon removes that tag twice when another
+	// montage cuts off the equip montage's blend out, as a cycle resuming after a weapon swap does
+	const UAbilitySystemComponent* ASC = ActorInfo ? ActorInfo->AbilitySystemComponent.Get() : nullptr;
+	if (ASC && ASC->HasMatchingGameplayTag(ThirdPersonShooterGameplayTags::Ability_Weapon_CyclingAction))
+	{
+		if (OptionalRelevantTags)
+		{
+			OptionalRelevantTags->AddTag(ThirdPersonShooterGameplayTags::Ability_ActivateFail_TagsBlocked);
+		}
+
+		return false;
+	}
+
 	const URangedWeaponItemInstance* RangedWeapon = GetAssociatedWeapon();
 
 	// The server checks a remote client's predicted shots against its own clock, and network jitter can deliver
@@ -171,6 +184,17 @@ void UGameplayAbility_RangedWeapon_Fire::EndAbility(const FGameplayAbilitySpecHa
 )
 {
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+}
+
+void UGameplayAbility_RangedWeapon_Fire::OnAbilityFailedToActivate_Broadcast(const FGameplayTagContainer& FailedReason) const
+{
+	const UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (ASC && ASC->HasMatchingGameplayTag(ThirdPersonShooterGameplayTags::Ability_Weapon_CyclingAction))
+	{
+		return;
+	}
+
+	Super::OnAbilityFailedToActivate_Broadcast(FailedReason);
 }
 
 FTransform UGameplayAbility_RangedWeapon_Fire::GetBaseProjectileSpawnTransform(float Radius, float MaxTraceDistanceInCm) const

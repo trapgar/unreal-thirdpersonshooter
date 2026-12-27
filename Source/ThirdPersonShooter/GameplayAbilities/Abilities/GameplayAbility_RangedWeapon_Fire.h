@@ -66,6 +66,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Weapon|Accuracy")
 	virtual FRotator GetWeaponRecoilRotator() const;
 
+protected:
+	// Trying to fire before the action has been worked isn't reported: the dry fire montage it triggers would cut off
+	// the cycle montage
+	virtual void OnAbilityFailedToActivate_Broadcast(const FGameplayTagContainer& FailedReason) const override;
+
 private:
 	
 	// Weapon root scene component, used to get the muzzle transform on fire
