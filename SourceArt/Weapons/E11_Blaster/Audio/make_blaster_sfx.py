@@ -11,6 +11,10 @@ or any Python with numpy:  python make_blaster_sfx.py
   C  SFX_Blaster_Fire_C_HeavyBolt heavier shot: two layered sweeps, a noise crack, a sub thump, saturation and a
                                   short metallic ring on the tone. ~0.6 s.
 
+C is the E11's sound. SFX_Blaster_Fire_C_HeavyBolt_02..04 are alternate takes of it, for the MetaSound to pick from at
+random: the same shot with a different noise crack and small changes to the sweeps and layer balance, level-matched to
+the first take.
+
 Every option is deterministic (fixed seeds), peak-normalised to -1 dBFS, with a short fade out.
 """
 import math
@@ -119,24 +123,42 @@ def option_b():
 
 
 # ---------------------------------------------------------------------------------------- C: heavy bolt
-def option_c():
-    rng = np.random.default_rng(7)
+def option_c(seed=7, tune=1.0, speed=1.0, crack_gain=0.45, sub_gain=0.9, tail_scale=1.0):
+    """The defaults are the original take. tune scales the sweeps' pitch, speed how fast they fall."""
+    rng = np.random.default_rng(seed)
     t = t_axis(0.32)
-    hi = np.sin(sweep_phase(3000 * (600 / 3000) ** (t / 0.12))) * env_ad(t, 0.001, 0.05)
-    lo_f = 1200 * (150 / 1200) ** (t / 0.2)
+    hi = np.sin(sweep_phase(tune * 3000 * (600 / 3000) ** (t * speed / 0.12))) * env_ad(t, 0.001, 0.05)
+    lo_f = tune * 1200 * (150 / 1200) ** (t * speed / 0.2)
     lo_ph = sweep_phase(lo_f)
     lo = (np.sin(lo_ph) + 0.5 * np.sin(2 * lo_ph + 0.5)) * env_ad(t, 0.002, 0.09)
     crack = bandpass(rng.standard_normal(len(t)), 800, 7000) * env_ad(t, 0.0005, 0.012)
     sub = np.sin(sweep_phase(85 * (45 / 85) ** (t / 0.15))) * env_ad(t, 0.002, 0.07)
     # only the tonal sweeps feed the metallic tail (through it, the crack smeared into a wash and the sub rang on)
     tonal = np.tanh(1.8 * (0.55 * hi + 0.9 * lo))
-    tail = comb_tail(tonal, delays_ms=(23.1, 29.7, 37.3, 41.9), feedback=0.5, mix=1.0)
+    tail = comb_tail(tonal, delays_ms=[d * tail_scale for d in (23.1, 29.7, 37.3, 41.9)], feedback=0.5, mix=1.0)
     tail = tail - one_pole_lp(tail, 250)                    # keep the tail out of the lows
-    dry = np.tanh(1.1 * (0.7 * hi + 1.0 * lo + 0.45 * crack + 0.9 * sub))
+    dry = np.tanh(1.1 * (0.7 * hi + 1.0 * lo + crack_gain * crack + sub_gain * sub))
     out = np.zeros(int(SR * 0.6))
     out[:len(dry)] += dry
     out += 0.3 * tail[:len(out)]
     return finish(one_pole_lp(out, 9000), fade_ms=60)
+
+
+# Alternate takes: kept subtle, since the MetaSound adds its own random pitch shift on top.
+C_TAKES = {
+    "02": dict(seed=21, tune=1.03, speed=1.07, crack_gain=0.52, sub_gain=0.85, tail_scale=1.06),
+    "03": dict(seed=33, tune=0.97, speed=0.94, crack_gain=0.40, sub_gain=0.98, tail_scale=0.95),
+    "04": dict(seed=48, tune=1.015, speed=0.97, crack_gain=0.58, sub_gain=0.92, tail_scale=1.11),
+}
+
+
+def rms(x):
+    return np.sqrt(np.mean(x ** 2))
+
+
+def match_level(x, reference):
+    """Scales x to the reference's loudness, without going over its -1 dBFS peak."""
+    return x * min(rms(reference) / rms(x), 10 ** (-1 / 20) / np.max(np.abs(x)))
 
 
 def describe(x):
@@ -158,3 +180,7 @@ if __name__ == "__main__" or "bpy" in globals():
                      ("SFX_Blaster_Fire_C_HeavyBolt", option_c)):
         x = fn()
         print(write_wav(name, x), "|", describe(x))
+    first_take = option_c()
+    for number, params in C_TAKES.items():
+        x = match_level(option_c(**params), first_take)
+        print(write_wav("SFX_Blaster_Fire_C_HeavyBolt_" + number, x), "|", describe(x))
