@@ -79,6 +79,11 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ClampMin=0.0f, ClampMax=1.0f, UIMin=0.0f, UIMax=1.0f, ForceUnits="x"))
 	float GravityScale = 1.0f;
 
+	// How long (in seconds) a projectile flies before it despawns, if it doesn't hit anything first
+	// Together with MuzzleVelocity this caps the weapon's reach, so keep it long enough to cover MaxDamageRange
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ClampMin=0.1f, UIMin=0.1f, ForceUnits="s"))
+	float ProjectileLifeSpan = 1.0f;
+
 	// A curve that maps the distance (in m) to a multiplier on the base damage from the associated gameplay effect
 	// If there is no data in this curve, then the weapon is assumed to have no damage falloff with distance
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ForceUnits="m"))

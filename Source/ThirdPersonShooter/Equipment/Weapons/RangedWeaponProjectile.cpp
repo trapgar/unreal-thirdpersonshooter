@@ -27,6 +27,7 @@ ARangedWeaponProjectile::ARangedWeaponProjectile()
 	ProjectileMovementComponent->bRotationFollowsVelocity = true;
 	ProjectileMovementComponent->bShouldBounce = false;
 
+	// Fallback for projectiles spawned without a weapon; OnConstruction replaces it with the weapon's ProjectileLifeSpan
 	InitialLifeSpan = 3.0f;
 	bReplicates = true;
 
@@ -46,6 +47,9 @@ void ARangedWeaponProjectile::OnConstruction(const FTransform & Transform)
 		ProjectileMovementComponent->InitialSpeed = Weapon->MuzzleVelocity * 100;
 		ProjectileMovementComponent->MaxSpeed = Weapon->MuzzleVelocity * 100;
 		ProjectileMovementComponent->ProjectileGravityScale *= Weapon->GravityScale;
+
+		// AActor::BeginPlay starts the despawn timer from this
+		InitialLifeSpan = Weapon->ProjectileLifeSpan;
 	}
 }
 
