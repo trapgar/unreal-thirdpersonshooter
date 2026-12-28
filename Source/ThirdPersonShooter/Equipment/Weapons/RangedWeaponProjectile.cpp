@@ -1,6 +1,9 @@
 #include "Equipment/Weapons/RangedWeaponProjectile.h"
 #include "Equipment/Weapons/RangedWeaponItemInstance.h"
+#include "Equipment/Weapons/BulletPenetrationSettings.h"
+#include "Equipment/Weapons/RangedWeaponProjectileMovementComponent.h"
 #include "Components/SphereComponent.h"
+#include "PhysicsEngine/BodyInstance.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "AbilitySystemGlobals.h"
@@ -22,11 +25,12 @@ ARangedWeaponProjectile::ARangedWeaponProjectile()
 	CollisionVolume->CanCharacterStepUpOn = ECB_No;
 	CollisionVolume->bReturnMaterialOnMove = true;
 
-	ProjectileMovementComponent = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovementComponent"));
+	ProjectileMovementComponent = CreateDefaultSubobject<URangedWeaponProjectileMovementComponent>(TEXT("ProjectileMovementComponent"));
 	ProjectileMovementComponent->UpdatedComponent = CollisionVolume;
 	ProjectileMovementComponent->bRotationFollowsVelocity = true;
 	ProjectileMovementComponent->bShouldBounce = false;
 
+	// Fallback for projectiles spawned without a weapon; OnConstruction replaces it with the weapon's ProjectileLifeSpan
 	InitialLifeSpan = 3.0f;
 	bReplicates = true;
 
@@ -46,6 +50,10 @@ void ARangedWeaponProjectile::OnConstruction(const FTransform & Transform)
 		ProjectileMovementComponent->InitialSpeed = Weapon->MuzzleVelocity * 100;
 		ProjectileMovementComponent->MaxSpeed = Weapon->MuzzleVelocity * 100;
 		ProjectileMovementComponent->ProjectileGravityScale *= Weapon->GravityScale;
+
+		// AActor::BeginPlay starts the despawn timer from this
+		InitialLifeSpan = Weapon->ProjectileLifeSpan;
+		RemainingPenetrationPower = Weapon->PenetrationPower;
 	}
 }
 
@@ -94,9 +102,21 @@ FGameplayEffectContextHandle ARangedWeaponProjectile::MakeEffectContext() const
 
 void ARangedWeaponProjectile::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
 {
+	// Read before TryPenetrate, which lowers it for whatever is hit next
+	const float DamageScale = GetDamageScale();
+
+	// Measure this before dealing damage: a killing hit can turn off the target's collision, leaving nothing to trace against
+	const bool bPenetrated = TryPenetrate(Hit);
+
 	K2_OnHit(HitComp, OtherActor, OtherComp, NormalImpulse, Hit);
 
 	FGameplayEffectContextHandle GE_Handle_Damage = MakeEffectContext();
+
+	// ExecutionCalculationDamage multiplies this in along with the distance and physical material attenuation
+	if (FModularGameplayEffectContext* EffectContext = FModularGameplayEffectContext::ExtractEffectContext(GE_Handle_Damage))
+	{
+		EffectContext->SetPenetrationAttenuation(DamageScale);
+	}
 
 	// is damageable - add the GameplayEffect
 	if (UAbilitySystemComponent* ASC = OtherActor->GetComponentByClass<UAbilitySystemComponent>())
@@ -129,23 +149,9 @@ void ARangedWeaponProjectile::OnHit(UPrimitiveComponent* HitComp, AActor* OtherA
 		GCN_Params
 	);
 
-	// Destroy/Ignore based on the physical material of the object we hit
-	switch (UGameplayStatics::GetSurfaceType(Hit))
+	if (!bPenetrated)
 	{
-	// Character
-	case EPhysicalSurface::SurfaceType1:
-	// Concrete
-	case EPhysicalSurface::SurfaceType2:
-	// Glass
-	case EPhysicalSurface::SurfaceType3:
-	// Metal
-	case EPhysicalSurface::SurfaceType4:
-		// TODO: Allow for penetration with char, glass, thin wood, etc.
 		Destroy();
-		break;
-	default:
-		Destroy();
-		break;
 	}
 
 	// Only add impulse and destroy projectile if we hit a physics object
@@ -160,7 +166,70 @@ void ARangedWeaponProjectile::OnHit(UPrimitiveComponent* HitComp, AActor* OtherA
 	{
 		if (HasAuthority())
 		{
-			UGameplayStatics::ApplyDamage(OtherActor, Weapon->SingleBulletDamage, GetInstigatorController(), this, UDamageType::StaticClass());
+			UGameplayStatics::ApplyDamage(OtherActor, Weapon->SingleBulletDamage * DamageScale, GetInstigatorController(), this, UDamageType::StaticClass());
 		}
 	}
+}
+
+float ARangedWeaponProjectile::GetDamageScale() const
+{
+	return Weapon && Weapon->PenetrationPower > 0.0f ? RemainingPenetrationPower / Weapon->PenetrationPower : 1.0f;
+}
+
+bool ARangedWeaponProjectile::TryPenetrate(const FHitResult& Hit)
+{
+	UPrimitiveComponent* HitComponent = Hit.GetComponent();
+	URangedWeaponProjectileMovementComponent* Movement = Cast<URangedWeaponProjectileMovementComponent>(ProjectileMovementComponent);
+
+	// Starting inside something leaves no entry point to measure from
+	if (RemainingPenetrationPower <= 0.0f || !HitComponent || !Movement || Hit.bStartPenetrating)
+	{
+		return false;
+	}
+
+	const EPhysicalSurface Surface = UGameplayStatics::GetSurfaceType(Hit);
+	const float* Resistance = GetDefault<UBulletPenetrationSettings>()->SurfaceResistance.Find(Surface);
+	const FVector Direction = Movement->Velocity.GetSafeNormal();
+
+	if (!Resistance || *Resistance <= 0.0f || Direction.IsZero())
+	{
+		return false;
+	}
+
+	// Trace back from the deepest point the projectile could reach to find the far side. When the surface is thicker
+	// than that, the trace starts inside it and either reports so, misses, or hits the entry face from behind.
+	const FVector EntryPoint = Hit.ImpactPoint;
+	const FVector DeepestPoint = EntryPoint + Direction * (RemainingPenetrationPower / *Resistance);
+	FHitResult ExitHit;
+
+	// On a skeletal mesh, only measure the body part that was hit. Tracing the whole mesh would count the gaps between
+	// limbs, and could start inside another limb.
+	const FBodyInstance* BodyPart = Hit.BoneName.IsNone() ? nullptr : HitComponent->GetBodyInstance(Hit.BoneName);
+	const bool bFoundExit = BodyPart
+		? BodyPart->LineTrace(ExitHit, DeepestPoint, EntryPoint, /*bTraceComplex=*/ false)
+		: HitComponent->LineTraceComponent(ExitHit, DeepestPoint, EntryPoint, FCollisionQueryParams(SCENE_QUERY_STAT(TryPenetrate), /*bTraceComplex=*/ false));
+
+	if (!bFoundExit
+		|| ExitHit.bStartPenetrating
+		|| FVector::DotProduct(ExitHit.ImpactNormal, Direction) <= 0.0)
+	{
+		return false;
+	}
+
+	RemainingPenetrationPower -= FVector::Distance(EntryPoint, ExitHit.ImpactPoint) * *Resistance;
+
+	if (RemainingPenetrationPower <= 0.0f)
+	{
+		return false;
+	}
+
+	// Without this, one bullet could go on to hit the same character's other body parts and damage them again
+	if (Surface == SurfaceType1 && Hit.GetActor())
+	{
+		CollisionVolume->IgnoreActorWhenMoving(Hit.GetActor(), true);
+	}
+
+	// Clear the exit face by the projectile's radius so the next move doesn't start inside it
+	Movement->PassThroughHit(ExitHit.ImpactPoint + ExitHit.ImpactNormal * (CollisionVolume->GetScaledSphereRadius() + 0.5f));
+	return true;
 }

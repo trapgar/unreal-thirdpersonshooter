@@ -79,6 +79,18 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ClampMin=0.0f, ClampMax=1.0f, UIMin=0.0f, UIMax=1.0f, ForceUnits="x"))
 	float GravityScale = 1.0f;
 
+	// How long (in seconds) a projectile flies before it despawns, if it doesn't hit anything first
+	// Together with MuzzleVelocity this caps the weapon's reach, so keep it long enough to cover MaxDamageRange
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ClampMin=0.1f, UIMin=0.1f, ForceUnits="s"))
+	float ProjectileLifeSpan = 1.0f;
+
+	// How many centimeters of wood a bullet can penetrate before it stops. Damage falls evenly over that distance: halfway
+	// through, half is left. Zero stops the bullet at the first thing it hits.
+	// Other materials are adjusted by how dense they are to a bullet relative to wood, e.g. it gets twice as far through
+	// glass at 0.5. Set these in Project Settings > Game > Bullet Penetration. Unlisted materials stop every bullet
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ClampMin=0.0f, UIMin=0.0f, ForceUnits="cm"))
+	float PenetrationPower = 6.7f;
+
 	// A curve that maps the distance (in m) to a multiplier on the base damage from the associated gameplay effect
 	// If there is no data in this curve, then the weapon is assumed to have no damage falloff with distance
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ballistics", meta=(ForceUnits="m"))

@@ -39,6 +39,12 @@ struct THIRDPERSONSHOOTER_API FModularGameplayEffectContext : public FGameplayEf
 	/** Returns the ability source interface associated with the source object. Only valid on the authority. */
 	const IModularAbilityAttenuatorInterface* GetAbilitySource() const { return Cast<IModularAbilityAttenuatorInterface>(AbilityAttenuator.Get());};
 
+	/** Sets the fraction of damage left after what the projectile went through on its way to the target */
+	void SetPenetrationAttenuation(float InAttenuation) { PenetrationAttenuation = InAttenuation; }
+
+	/** Returns the fraction of damage left after penetration (1 = went through nothing). Only valid on the authority. */
+	float GetPenetrationAttenuation() const { return PenetrationAttenuation; }
+
 	virtual FGameplayEffectContext* Duplicate() const override
 	{
 		FModularGameplayEffectContext* NewContext = new FModularGameplayEffectContext();
@@ -73,6 +79,10 @@ protected:
 	/** Ability Source object (should implement IModularAbilityAttenuatorInterface). NOT replicated currently */
 	UPROPERTY()
 	TWeakObjectPtr<const UObject> AbilityAttenuator;
+
+	/** Fraction of damage left after penetration. NOT replicated: damage is only calculated on the authority */
+	UPROPERTY()
+	float PenetrationAttenuation = 1.0f;
 };
 
 template<>
