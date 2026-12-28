@@ -106,6 +106,7 @@ void UExecutionCalculationDamage::Execute_Implementation(const FGameplayEffectCu
 	// Apply ability source modifiers
 	float PhysicalMaterialAttenuation = 1.0f;
 	float DistanceAttenuation = 1.0f;
+	const float PenetrationAttenuation = FMath::Max(TypedContext->GetPenetrationAttenuation(), 0.0f);
 	if (const IModularAbilityAttenuatorInterface* AbilitySource = TypedContext->GetAbilitySource())
 	{
 		if (const UPhysicalMaterial* PhysMat = TypedContext->GetPhysicalMaterial())
@@ -119,17 +120,18 @@ void UExecutionCalculationDamage::Execute_Implementation(const FGameplayEffectCu
 
 	UE_LOG(LogAbilities,
 		Log,
-		TEXT("ExecutionCalculationDamage: DamageApplied[%f] * DistanceAttenuation[%f] * PhysicalMaterialAttenuation[%f] * DamageInteractionAllowedMultiplier[%f] = %f at %fm"),
+		TEXT("ExecutionCalculationDamage: DamageApplied[%f] * DistanceAttenuation[%f] * PhysicalMaterialAttenuation[%f] * PenetrationAttenuation[%f] * DamageInteractionAllowedMultiplier[%f] = %f at %fm"),
 		DamageApplied,
 		DistanceAttenuation,
 		PhysicalMaterialAttenuation,
+		PenetrationAttenuation,
 		DamageInteractionAllowedMultiplier,
-		FMath::Max(DamageApplied * DistanceAttenuation * PhysicalMaterialAttenuation * DamageInteractionAllowedMultiplier, 0.0f),
+		FMath::Max(DamageApplied * DistanceAttenuation * PhysicalMaterialAttenuation * PenetrationAttenuation * DamageInteractionAllowedMultiplier, 0.0f),
 		Distance / 100.0f
 	);
 
 	// Clamping is done when damage is converted to -health
-	const float DamageDone = FMath::Max(DamageApplied * DistanceAttenuation * PhysicalMaterialAttenuation * DamageInteractionAllowedMultiplier, 0.0f);
+	const float DamageDone = FMath::Max(DamageApplied * DistanceAttenuation * PhysicalMaterialAttenuation * PenetrationAttenuation * DamageInteractionAllowedMultiplier, 0.0f);
 
 	if (DamageDone > 0.0f)
 	{

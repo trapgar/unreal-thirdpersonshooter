@@ -54,6 +54,10 @@ public:
 	UFUNCTION(BlueprintCallable)
 	FGameplayEffectContextHandle MakeEffectContext() const;
 
+	// Fraction of the weapon's damage this projectile still deals: 1 until it penetrates something
+	UFUNCTION(BlueprintCallable)
+	float GetDamageScale() const;
+
 	/** Function called when projectile hits something */
 	UFUNCTION()
 	void OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
@@ -72,6 +76,12 @@ public:
 	void K2_OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
 
 private:
+	// Sets the projectile up to carry on past Hit, using up penetration power. Returns false if the hit stops it.
+	bool TryPenetrate(const FHitResult& Hit);
+
 	FVector StartingLocation;
+
+	// What is left of the weapon's PenetrationPower
+	float RemainingPenetrationPower = 0.0f;
 
 };
